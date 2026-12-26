@@ -67,9 +67,9 @@ struct VbVip {
 	uint8_t compare;
 	uint8_t block;
 	uint8_t shown;                  // the frame buffer on display; the other is drawn to
-	bool drawing, drawn, xpen, overtime;
+	bool drawing, xpen, overtime;
 	uint8_t busy;                   // DPBSY
-	uint8_t unused[2];
+	uint8_t unused[3];
 };
 
 // All that a save state holds, as it stands

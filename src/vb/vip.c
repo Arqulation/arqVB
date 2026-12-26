@@ -368,11 +368,10 @@ static void gameFrame(struct Vb* vb, int32_t at) {
 		v->pending |= TIMEERR;
 		return;
 	}
-	if (v->drawn) {
-		v->shown ^= 1;
-		v->drawn = false;
-	}
+	// The buffers swap as a drawing starts, so with drawing off the last one drawn is never shown: some golf
+	// games wait to have buffer 1 drawn, turn drawing off, and from then on wait for buffer 0 to be shown
 	if (v->xpen) {
+		v->shown ^= 1;
 		v->drawing = true;
 		v->overtime = false;
 		v->block = 0;
@@ -453,7 +452,6 @@ void vipRun(struct Vb* vb, int32_t now) {
 				blockStart(vb, v->blockAt);
 			} else {
 				v->block = BLOCKS - 1;
-				v->drawn = true;
 				v->overtime = false;
 				drawingStop(v);
 				v->pending |= XPEND;
@@ -558,7 +556,6 @@ void vipWrite(struct Vb* vb, uint32_t a, uint16_t n) {
 void vipLoaded(struct Vb* vb) {
 	struct VbVip* const v = &vb->s.vipRegs;
 	boolLoaded(&v->drawing);
-	boolLoaded(&v->drawn);
 	boolLoaded(&v->xpen);
 	boolLoaded(&v->overtime);
 	timeLoaded(&v->blockAt, BLOCK_MOST);

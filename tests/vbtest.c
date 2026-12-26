@@ -161,13 +161,19 @@ static void picture(void) {
 	check(vb.picture[0][4][8] == 127, "an object, in front, for the left eye");
 	check(vb.picture[1][4][12] == 63 && !vb.picture[1][4][11], "the background's parallax, for the right");
 	check(vb.picture[0][7][9] == 255 && !vb.picture[0][8][9] && !vb.picture[0][3][9], "to the end of the 8 lines it starts in");
+	vipWrite(&vb, 0x5F842, 0);
+	unsigned const shown = vb.s.vipRegs.shown;
+	vbRun(&vb, 0);
+	check(vb.s.vipRegs.shown == shown, "with drawing off, the buffers don't swap");
+	vipWrite(&vb, 0x5F842, 2);
+	vbRun(&vb, 0);
+	check(vb.s.vipRegs.shown != shown, "and with it on they do");
 }
 
 // How long the VIP draws for, in all
 static int32_t drawing(void) {
 	struct VbVip* const v = &vb.s.vipRegs;
 	v->stage = v->frameCount = 0;
-	v->drawn = false;
 	vipWrite(&vb, 0x5F842, 2);
 	vipRun(&vb, 0);
 	int32_t clocks = 0;
