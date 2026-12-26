@@ -39,6 +39,12 @@ int32_t vipNext(const struct Vb*);
 void vipFrame(struct Vb*);
 void vipLoaded(struct Vb*);
 
+void vsuWrite(struct Vb*, uint32_t address, uint8_t v);
+void vsuReset(struct Vb*);
+void vsuRun(struct Vb*, int32_t now);
+void vsuFrame(struct Vb*);
+void vsuLoaded(struct Vb*);
+
 #ifdef VB_TRACE
 void VB_TRACE(struct Vb*); // before each instruction
 #endif

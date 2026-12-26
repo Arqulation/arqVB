@@ -248,15 +248,88 @@ static void sound(void) {
 		check(vb.samples <= VB_SAMPLES_MOST, "a frame's sound fits");
 		samples += vb.samples;
 	}
-	check(samples == 3 * VB_FRAME / VB_SAMPLE && !vb.s.sampleClock, "no sample is lost between frames");
+	check(samples == 3 * VB_FRAME / VB_SAMPLE && vb.s.vsu.sampleAt == VB_SAMPLE, "no sample is lost between frames");
+}
+
+// One sample of the VSU's at a time
+static void samples(int n) {
+	while (n--) {
+		vb.samples = 0;
+		vb.s.cpu.clock = vb.s.vsu.sampleAt = 0;
+		vsuRun(&vb, 0);
+	}
+}
+
+static void channels(void) {
+	struct VbVsu* const v = &vb.s.vsu;
+	vbReset(&vb);
+	for (unsigned i = 0; i < 32; i++) {
+		vsuWrite(&vb, 0x01000080 + 4 * i, (uint8_t) (0xC0 | i));
+	}
+	vsuWrite(&vb, 0x01000404, 0xF8);
+	vsuWrite(&vb, 0x01000410, 0xF0);
+	vsuWrite(&vb, 0x01000418, 1);
+	vsuWrite(&vb, 0x01000408, (2048 - 240) & 0xFF); // half a step a sample
+	vsuWrite(&vb, 0x0100040C, (2048 - 240) >> 8);
+	vsuWrite(&vb, 0x01000400, 0xA1);
+	vsuWrite(&vb, 0x01000080, 5);
+	check(!v->waves[1][0], "a wave can't be written while a channel plays");
+	samples(41);
+	check(v->channels[0].at == 20, "a wave's pitch");
+	check(v->in[0] == 20 * 29 >> 4 && v->in[1] == 20 * 16 >> 4, "a channel's volume");
+	samples(278);
+	check(v->channels[0].interval & 0x80, "a sound with a length plays");
+	samples(1);
+	check(!(v->channels[0].interval & 0x80), "to its end");
+
+	vsuWrite(&vb, 0x01000550, 0x20);
+	vsuWrite(&vb, 0x01000554, 0x51); // the tap with a sequence of 63, and an envelope
+	vsuWrite(&vb, 0x01000548, (2048 - 12) & 0xFF); // a step a sample
+	vsuWrite(&vb, 0x0100054C, 7);
+	vsuWrite(&vb, 0x01000540, 0x80);
+	samples(100);
+	unsigned const from = v->noise;
+	int length = 0;
+	do {
+		samples(1);
+		length++;
+	} while (v->noise != from && length < 1000);
+	check(length == 63, "the noise repeats");
+	samples(640 - 100 - 63);
+	check(v->channels[5].level == 1, "an envelope falls");
+	samples(1280);
+	check(v->channels[5].level == 0, "and stays at its end");
+
+	vsuWrite(&vb, 0x01000508, 0);
+	vsuWrite(&vb, 0x0100050C, 4);
+	vsuWrite(&vb, 0x01000514, 0x40);
+	vsuWrite(&vb, 0x0100051C, 0x19); // up by a half, each 0.96 ms
+	vsuWrite(&vb, 0x01000500, 0x80);
+	samples(39);
+	check(v->channels[4].pitch == 1024, "a sweep waits");
+	samples(1);
+	check(v->channels[4].pitch == 1536 && !(v->channels[4].interval & 0x80), "and stops the channel before it's past the top");
+	vsuWrite(&vb, 0x01000580, 1);
+	check(!(v->channels[5].interval & 0x80), "all of them stop");
+	vsuWrite(&vb, 0x01000284, 0xFE);
+	vsuWrite(&vb, 0x0100050C, 4);
+	vsuWrite(&vb, 0x01000508, 1);
+	vsuWrite(&vb, 0x01000514, 0x50);
+	vsuWrite(&vb, 0x01000500, 0x80);
+	samples(80);
+	check(v->channels[4].pitch == 1023, "a modulation is of the pitch as written");
+	samples(40 * 40);
+	check(v->channels[4].pitch == 1025 && v->modulationDone, "and ends after 32");
 }
 
 static void states(void) {
-	vb.s.sampleClock = UINT32_MAX;
+	vb.s.vsu.sampleAt = INT32_MAX;
 	vb.s.pad = 0xFFFF;
+	memset(&vb.s.vsu.channels, 0xFF, sizeof vb.s.vsu.channels);
 	vb.s.cpu.clock = INT32_MIN;
 	vbLoaded(&vb);
-	check(vb.s.sampleClock < VB_SAMPLE && vb.s.cpu.clock >= 0 && !(vb.s.pad & VB_PAD_BATTERY), "a crafted state is brought into range");
+	check(vb.s.vsu.sampleAt == VB_SAMPLE && vb.s.cpu.clock >= 0 && !(vb.s.pad & VB_PAD_BATTERY), "a crafted state is brought into range");
+	vbRun(&vb, 0);
 	vb.s.sram[5] = 7;
 	vb.s.wram[5] = 7;
 	vbReset(&vb);
@@ -272,6 +345,7 @@ int main(void) {
 	picture();
 	drawingTime();
 	sound();
+	channels();
 	states();
 	vbFree(&vb);
 	printf(failed ? "%u failed\n" : "all passed\n", failed);

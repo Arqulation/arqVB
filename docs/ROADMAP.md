@@ -5,7 +5,8 @@ An emulator of Nintendo's Virtual Boy.
 ## Where it stands
 
 Games show pictures and take input: the V810 with the Virtual Boy's own instructions, the timer, the pad's
-port, the VIP with every kind of world, and battery RAM. There's no sound, and the second D-pad has no
+port, the VIP with every kind of world, and battery RAM. The sound chip plays all six channels.
+The second D-pad has no
 place on a handheld's pad yet. The first look, on 2026-12-26: of the library and the test programs, 122 in
 all, 113 showed a picture within 1500 frames. Of the nine others, four waited for the end of a drawing that
 had been turned on in the same write as its reset, which works now; three are versions of one demo (below);
@@ -31,6 +32,8 @@ Each is a guess in the code, to be measured on a console or worked out from what
 - **Bit strings and CAXI** add the bus's clocks to NEC's, which already have some: too slow by an unknown amount.
 - **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
 - **When the frame buffers swap.** At a game frame, if drawing was done since the last one.
+- **The start of a sound with an envelope.** The scroll's author heard 5 to 10 ms of silence first, without knowing
+  why. Not done here.
 - **CTA**, which the mirrors' servo sets: always the middle of the table here.
 - **What unused addresses and bits read.** 0 here.
 - **The order of XPRST and XPEN in one write.** Reset first, then drawing on: programs wait for its end.

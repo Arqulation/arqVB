@@ -52,6 +52,8 @@ static __attribute__((noinline)) void storePort(struct Vb* vb, uint32_t a, uint3
 		if (!(a & 3)) {
 			portsWrite(vb, a, (uint8_t) v);
 		}
+	} else if ((a >> 24 & 7) == 1) {
+		vsuWrite(vb, a, (uint8_t) v);
 	} else if ((a >> 24 & 7) == 0) {
 		// A byte goes in as a halfword (at an even address with what the register has above it, which
 		// isn't given here)
@@ -213,7 +215,7 @@ void vbReset(struct Vb* vb) {
 	s->bus.refresh = BUS_REFRESH;
 	portsReset(vb);
 	vipReset(vb);
-	s->sampleClock = 0;
+	vsuReset(vb);
 	s->pad = VB_PAD_SIGNATURE;
 	s->unused = 0;
 	vbLines(vb);
@@ -227,6 +229,7 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 	struct VbState* const s = &vb->s;
 	s->pad = (uint16_t) ((pad & ~VB_PAD_BATTERY) | VB_PAD_SIGNATURE);
 	struct V810* const c = &s->cpu;
+	vb->samples = 0;
 	while (c->clock < VB_FRAME) {
 		portsRun(vb, c->clock);
 		vipRun(vb, c->clock);
@@ -245,16 +248,14 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 	// What the last instruction ran past, so that every time left is after now
 	portsRun(vb, c->clock);
 	vipRun(vb, c->clock);
+	vsuRun(vb, VB_FRAME);
 	busTo(vb, c->clock, false);
 	c->clock -= VB_FRAME;
 	busFrame(&s->bus);
 	portsFrame(vb);
 	vipFrame(vb);
+	vsuFrame(vb);
 	vbLines(vb);
-	uint32_t const clocks = s->sampleClock + VB_FRAME;
-	vb->samples = clocks / VB_SAMPLE;
-	s->sampleClock = clocks % VB_SAMPLE;
-	memset(vb->sound, 0, vb->samples * sizeof *vb->sound);
 }
 
 void vbStep(struct Vb* vb) {
@@ -270,7 +271,7 @@ void vbLoaded(struct Vb* vb) {
 	}
 	portsLoaded(vb);
 	vipLoaded(vb);
-	s->sampleClock %= VB_SAMPLE;
+	vsuLoaded(vb);
 	s->pad = (uint16_t) ((s->pad & ~VB_PAD_BATTERY) | VB_PAD_SIGNATURE);
 	s->unused = 0;
 	vbLines(vb);

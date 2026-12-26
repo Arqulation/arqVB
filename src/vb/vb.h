@@ -90,12 +90,34 @@ struct VbBus {
 	uint8_t unused[1];
 };
 
+struct VbChannel {
+	uint32_t clocks;                // since its last step
+	uint16_t written, pitch;        // the pitch as written, and as it is
+	uint16_t intervalCount, envelopeCount; // samples
+	uint8_t interval, levels, envelope0, envelope1, wave; // as written, but that the end of a sound clears bit 7
+	uint8_t level;                  // the envelope's
+	uint8_t at;                     // in the wave
+	uint8_t unused;
+};
+
+struct VbVsu {
+	struct VbChannel channels[6];
+	int32_t sampleAt;               // when the next sample is due
+	int32_t out[2];                 // the last sample out, in 65536ths
+	int16_t in[2];                  // and what went in
+	uint16_t noise, nextPitch, sweepCount, sweepLength;
+	uint8_t sweep, modulationAt;
+	bool modulationDone;
+	uint8_t unused;
+	uint8_t waves[5][32], modulation[32];
+};
+
 struct VbState {
 	struct V810 cpu;                // its clock counts from the start of the frame
 	struct VbBus bus;
 	struct VbPorts ports;
 	struct VbVip vipRegs;
-	uint32_t sampleClock;           // clocks since the last sample of sound
+	struct VbVsu vsu;
 	uint16_t pad;
 	uint16_t unused;
 	uint8_t wram[VB_WRAM];
