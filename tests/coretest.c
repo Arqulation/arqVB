@@ -453,13 +453,22 @@ int main(int argc, char** argv) {
 		benchHold = getenv("CORETEST_HOLD");
 		struct timespec t0, t1;
 		clock_gettime(CLOCK_MONOTONIC, &t0);
+		// The slowest second too, which is what a player would notice
+		double slowest = 0, last = 0, seconds = 0;
+		unsigned const second = (unsigned) (av.timing.fps + 0.5);
 		for (frame = 0; frame < (unsigned) frames; frame++) {
 			cheatsAt(frame);
 			p_retro_run();
+			if (frame % second == second - 1) {
+				clock_gettime(CLOCK_MONOTONIC, &t1);
+				seconds = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+				slowest = seconds - last > slowest ? seconds - last : slowest;
+				last = seconds;
+			}
 		}
 		clock_gettime(CLOCK_MONOTONIC, &t1);
-		double seconds = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
-		printf("BENCH %.0f fps\n", frames / seconds);
+		seconds = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) / 1e9;
+		printf("BENCH %.0f fps, the slowest second %.0f\n", frames / seconds, slowest > 0 ? second / slowest : 0);
 		return 0;
 	}
 	unsigned start = getenv("CORETEST_FRAME") ? atoi(getenv("CORETEST_FRAME")) + 1 : 600;
