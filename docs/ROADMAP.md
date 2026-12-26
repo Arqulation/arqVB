@@ -7,8 +7,9 @@ An emulator of Nintendo's Virtual Boy.
 Games show pictures and take input: the V810 with the Virtual Boy's own instructions, the timer, the pad's
 port, the VIP with every kind of world, and battery RAM. There's no sound, and the second D-pad has no
 place on a handheld's pad yet. The first look, on 2026-12-26: of the library and the test programs, 122 in
-all, 113 showed a picture within 1500 frames. Of the nine others, six waited for the end of a drawing that
-had been turned on in the same write as its reset, which works now, and three are the same demo (below).
+all, 113 showed a picture within 1500 frames. Of the nine others, four waited for the end of a drawing that
+had been turned on in the same write as its reset, which works now; three are versions of one demo (below);
+and two draw something but were dark when looked at, after presses of Start.
 
 ## Sources
 
