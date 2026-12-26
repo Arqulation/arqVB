@@ -12,7 +12,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_compile_options(-Wall -Wextra)
 
 # Arqulators, from the arqulators submodule: libretro.h and the core's helpers, RetroArch's archive
-# reading, the app, and (once it is there) the V810.
+# reading, the app, and the V810.
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 	message(FATAL_ERROR "arqVB builds with the arqulators submodule: git submodule update --init")
 endif()
@@ -20,6 +20,7 @@ add_subdirectory(arqulators)
 
 add_library(arq_vb STATIC src/vb/vb.c)
 target_include_directories(arq_vb PUBLIC src)
+target_link_libraries(arq_vb PUBLIC arqulators-v810)
 target_compile_options(arq_vb PRIVATE -O3)
 
 # The libretro core

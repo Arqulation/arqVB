@@ -7,7 +7,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The Virtual Boy. So far its memory, cartridge and clock: no processor, picture or sound yet.
+#include "v810.h"
+
+// The Virtual Boy. So far its processor and memory: no picture, sound or ports yet.
 
 enum {
 	VB_WIDTH = 384, VB_HEIGHT = 224,
@@ -33,6 +35,7 @@ enum {
 
 // All that a save state holds, as it stands
 struct VbState {
+	struct V810 cpu;                // its clock counts from the start of the frame
 	uint32_t sampleClock;           // clocks since the last sample of sound
 	uint16_t pad;
 	uint16_t unused;
@@ -56,5 +59,7 @@ void vbFree(struct Vb*);
 void vbReset(struct Vb*);
 // Runs a frame with these buttons down (VB_PAD_*).
 void vbRun(struct Vb*, uint16_t pad);
+// A byte as the processor sees it, with nothing changed by looking.
+uint8_t vbPeek(const struct Vb*, uint32_t address);
 // After a state is put in s: brings what a crafted one could have wrong into range.
 void vbLoaded(struct Vb*);

@@ -5,13 +5,14 @@ An emulator of Nintendo's Virtual Boy.
 ## Where it stands
 
 The skeleton builds: the core for x86-64 and 64-bit ARM, the app for 64-bit ARM. It loads cartridges
-(.vb, .zip, .7z), takes save states and keeps battery RAM, but has no processor, picture or sound yet.
+(.vb, .zip, .7z), takes save states and keeps battery RAM. The V810 runs programs from the
+memory map, without waits, the Virtual Boy's own instructions, ports, picture or sound.
 
 ## Decisions
 
 - **The V810 is Arqulators'** (`cpu/v810`), with the Virtual Boy's own instructions given by this
-  emulator (`V810_MORE`) and its bus timing by the bus. arqVB takes the commit arqPCE names once its
-  checks pass, on a branch and worktree of its own. The recompiler comes after the interpreter is right.
+  emulator (`V810_MORE`) and its bus timing by the bus. arqVB pins fd2a320, which arqPCE checked with
+  the PC-FX; changes for the Virtual Boy go on the branch `arqvb`, and arqPCE checks any to shared files. The recompiler comes after the interpreter is right.
 - **One emulated clock**, the processor's 20 MHz. The timer, the VIP and the VSU work out their state
   from it when a program looks or when something is due. No host time.
 - **State is one flat struct** (`struct VbState`), versioned, tied to the game by its checksum, and
