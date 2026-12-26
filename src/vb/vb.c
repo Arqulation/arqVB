@@ -35,8 +35,9 @@ static inline uint8_t* at(struct Vb* vb, uint32_t a, bool write) {
 	}
 }
 
-// The clocks an access of a halfword waits. Only the cartridge's ROM and expansion port have any that are
-// known: 2, or 1 when the wait controller says so.
+// The clocks an access of a halfword waits. The cartridge's ROM and expansion port have 2, or 1 when the wait
+// controller says so. The VIP's reads were measured at 5 more than the RAM's; the RAM's own aren't known, and
+// taken as none (docs/ROADMAP.md).
 static inline int32_t waits(const struct Vb* vb, uint32_t a) {
 	unsigned const area = a >> 24 & 7;
 	return area == 7 ? 2 - (vb->s.ports.wcr & 1) : area == 4 ? 2 - (vb->s.ports.wcr >> 1 & 1) : 0;
@@ -93,7 +94,7 @@ static inline void store(struct Vb* vb, uint32_t a, uint32_t v, unsigned size) {
 }
 
 static inline uint32_t loadWaits(struct Vb* vb, struct V810* c, uint32_t a, unsigned size) {
-	c->clock += waits(vb, a) << (size == 4);
+	c->clock += ((a >> 24 & 7) ? waits(vb, a) : 5) << (size == 4);
 	return load(vb, a, size);
 }
 

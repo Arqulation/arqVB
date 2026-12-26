@@ -136,7 +136,7 @@ static void picture(void) {
 	put(world + 4, 2);                          // GP
 	put(world + 6, 4);                          // GY
 	put(world + 14, 7);
-	put(world + 16, 0);                         // a height of 1 is one of 8
+	put(world + 16, 0);                         // a height of 1, which isn't kept to
 	put(world - 32, 0xF000);                    // objects
 	put(world - 64, 0x40);
 	put(0x3E000, 9);
@@ -160,7 +160,51 @@ static void picture(void) {
 	// Levels: 32 and 64 of 128, and all of them
 	check(vb.picture[0][4][8] == 127, "an object, in front, for the left eye");
 	check(vb.picture[1][4][12] == 63 && !vb.picture[1][4][11], "the background's parallax, for the right");
-	check(vb.picture[0][11][9] == 255 && !vb.picture[0][12][9] && !vb.picture[0][3][9], "8 lines of it");
+	check(vb.picture[0][7][9] == 255 && !vb.picture[0][8][9] && !vb.picture[0][3][9], "to the end of the 8 lines it starts in");
+}
+
+// How long the VIP draws for, in all
+static int32_t drawing(void) {
+	struct VbVip* const v = &vb.s.vipRegs;
+	v->stage = v->frameCount = 0;
+	v->drawn = false;
+	vipWrite(&vb, 0x5F842, 2);
+	vipRun(&vb, 0);
+	int32_t clocks = 0;
+	while (v->drawing) {
+		int const block = v->block;
+		clocks += v->blockAt - v->blockFrom;
+		while (v->drawing && v->block == block) {
+			if (vipNext(&vb) >= VB_FRAME) {
+				vipFrame(&vb);
+				vipWrite(&vb, 0x5F842, 0); // no second picture
+			}
+			vipRun(&vb, vipNext(&vb));
+		}
+	}
+	return clocks;
+}
+
+static void drawingTime(void) {
+	vbReset(&vb);
+	uint32_t const world = 0x3D800 + 31 * 32;
+	put(world, 0x40);
+	check(drawing() == 54996, "an empty picture's time");
+	put(world - 32, 0x40);
+	put(world, 0);
+	check(drawing() == 54996 + 561, "a dummy world's");
+	put(world, 0xE000);
+	put(world + 14, 383);
+	put(world + 16, 223);
+	check(drawing() == 54996 + 908 + 224 * (80 + 4 * 384) + 28 * 14 - 1, "a whole picture of an affine world");
+	put(world, 0xC000);
+	check(drawing() == 54996 + 880 + 28 * (16 + 91 + 48 * 18) - 4 - 3, "and of a normal one");
+	put(world, 0xF000);
+	vb.s.vipRegs.objects[2] = 1023; // so that the last group has only object 0
+	put(0x3E004, 16);
+	check(drawing() == 54996 + 757 + 86, "an object's, level with the blocks");
+	put(0x3E004, 19);
+	check(drawing() == 54996 + 757 + 133, "and of one that isn't");
 }
 
 // A program from the reset vector: it stores through the map and halts
@@ -226,6 +270,7 @@ int main(void) {
 	timer();
 	pad();
 	picture();
+	drawingTime();
 	sound();
 	states();
 	vbFree(&vb);

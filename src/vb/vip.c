@@ -22,8 +22,7 @@ enum {
 
 	MS = VB_HZ / 1000,
 	BLOCKS = VB_HEIGHT / 8,
-	// Drawing nothing takes about 2.8 ms. What each kind of world adds isn't in any document: nothing yet
-	BLOCK_CLOCKS = 28 * MS / 10 / BLOCKS,
+	BLOCK_MOST = 16000000,          // more than 8 lines can ever take
 	SBOUT_CLOCKS = 56 * MS / 1000,
 	// The servo picks where in the column table a picture starts: here, always the middle 96 entries
 	CTA_MIDDLE = 0xAF,
@@ -100,7 +99,10 @@ static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, struc
 	int const my = extend(half(w + 12), 13);
 	int const width = (kind == 2 ? (int) (half(w + 14) & 0x3FF) : extend(half(w + 14), 13)) + 1;
 	int height = (int16_t) half(w + 16) + 1;
-	height = kind != 2 && height < 8 ? 8 : height;
+	// But for affine ones, a world always fills the 8 lines it starts in, from there on
+	if (kind != 2 && gy >= to->top && gy < to->top + 8 && height < to->top + 8 - gy) {
+		height = to->top + 8 - gy;
+	}
 	uint32_t const param = half(w + 18) << 1;
 
 	struct Background b = { .maps = high, .wide = 1u << (head >> 10 & 3), .high = 1u << (head >> 8 & 3), .bounded = head & 0x80 };
@@ -149,14 +151,130 @@ static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, struc
 	}
 }
 
+// How long drawing takes, as measured on a console (skyfloogle.github.io/vip-timing). It's worked out for the 8
+// lines about to be drawn, from what's in the memory then. A cost given for a whole world is spread over
+// the picture's 28 blocks.
+
+static inline int32_t share(int32_t clocks, int32_t block) {
+	return clocks * (block + 1) / BLOCKS - clocks * block / BLOCKS;
+}
+
+// Characters from the left picture's first to the right one's last, or the other way round
+static inline int32_t charactersAcross(int32_t left, int32_t right, int32_t width) {
+	int32_t const from = left < right ? left : right, to = (left < right ? right : left) + width - 1;
+	return (to >> 3) - (from >> 3) + 1;
+}
+
+static int32_t worldClocks(const struct Vb* vb, const uint8_t* w, int32_t block) {
+	unsigned const kind = half(w) >> 12 & 3;
+	bool const affine = kind == 2;
+	int32_t const top = block * 8;
+	int32_t const gy = (int16_t) half(w + 6);
+	int32_t const width = (affine ? (int32_t) (half(w + 14) & 0x3FF) : extend(half(w + 14), 13)) + 1;
+	int32_t height = (int16_t) half(w + 16) + 1;
+	if (!affine && gy >= 0 && height < 8 - (gy & 7)) {
+		height = 8 - (gy & 7);
+	}
+	int32_t clocks = share(affine ? 908 : 880, block);
+	if (gy >= VB_HEIGHT - 8 && block == BLOCKS - 1) {
+		clocks -= affine ? 12 : 9;
+		clocks += gy < VB_HEIGHT ? 0 : affine ? 2 : -1;
+	}
+	if (gy >= top + 8) {
+		return clocks + 5;
+	}
+	int32_t const end = gy + height; // the line after the last
+	if (end <= top || height <= 0) {
+		return clocks;
+	}
+	int32_t const first = gy > top ? gy : top, last = (end < top + 8 ? end : top + 8) - 1;
+	int32_t const lines = last - first + 1;
+	if (gy >= top) {
+		clocks -= affine ? 1 : 4;
+	} else if (!affine && end <= top + 8) {
+		clocks -= 3;
+	}
+	if (gy < 0 && !block) {
+		clocks += affine ? 5 : end <= 8 ? 6 : 4;
+	}
+	if (affine) {
+		clocks += end > VB_HEIGHT && block == BLOCKS - 1 ? 3 : 0;
+		return clocks + 14 + lines * (80 + 4 * width);
+	}
+	clocks += 16;
+	if (width <= 0) {
+		return clocks;
+	}
+	int32_t const mx = extend(half(w + 8), 13), mp = extend(half(w + 10), 15);
+	if (kind == 1) {
+		const uint8_t* const high = vb->s.vip + 0x20000;
+		uint32_t const param = half(w + 18) << 1;
+		for (int32_t line = first - gy; line <= last - gy; line++) {
+			uint32_t const at = (param + (uint32_t) line * 4) & 0x1FFFE;
+			clocks += 98 + 4 * charactersAcross(mx - mp + extend(half(high + at), 13), mx + mp + extend(half(high + (at | 2)), 13), width);
+		}
+		return clocks;
+	}
+	int32_t const from = extend(half(w + 12), 13) + first - gy;
+	int32_t const rows = ((from + lines - 1) >> 3) - (from >> 3) + 1;
+	return clocks + rows * 91 + charactersAcross(mx - mp, mx + mp, width) * 2 * (rows + lines);
+}
+
+static inline int objectLine(const uint8_t* o) {
+	// Lines from 225 on are above the picture: how far isn't known, and nothing shows until -7
+	int const y = half(o + 4) & 0xFF;
+	return y > VB_HEIGHT ? y - 256 : y;
+}
+
+static inline uint32_t groupFirst(const struct VbVip* v, unsigned group) {
+	return group ? (v->objects[group - 1] + 1u) & 1023 : 0;
+}
+
+static int32_t objectClocks(const struct Vb* vb, unsigned group, int32_t block) {
+	const struct VbVip* const v = &vb->s.vipRegs;
+	uint32_t const first = groupFirst(v, group);
+	int32_t const top = block * 8;
+	int32_t clocks = 0;
+	for (uint32_t n = v->objects[group];; n = (n - 1) & 1023) {
+		int32_t const y = objectLine(vb->s.vip + 0x3E000 + n * 8) - top;
+		clocks += 1;
+		if (y > -8 && y < 8) {
+			clocks += 42 + (y < 0 ? 5 + 2 * (8 + y) : 2 * (8 - y));
+		}
+		if (n == first) {
+			return clocks;
+		}
+	}
+}
+
+static int32_t blockClocks(const struct Vb* vb, int32_t block) {
+	int32_t clocks = share(54688, block);
+	unsigned groups = 0;
+	for (int n = 31; n >= 0; n--) {
+		const uint8_t* const w = vb->s.vip + 0x3D800 + n * 32;
+		uint32_t const head = half(w);
+		if (head & 0x40) {
+			return clocks + 11;
+		}
+		if (!(head & 0xC000)) {
+			clocks += share(561, block);
+		} else if ((head >> 12 & 3) == 3) {
+			clocks += share(757, block) + objectClocks(vb, 3 - (groups & 3), block);
+			clocks += groups && !(groups & 3) ? 1032 : 0;
+			groups++;
+		} else {
+			clocks += worldClocks(vb, w, block);
+		}
+	}
+	return clocks;
+}
+
 static void drawObjects(const struct Vb* vb, unsigned group, struct Lines* to) {
 	const struct VbVip* const v = &vb->s.vipRegs;
-	uint32_t const first = group ? (v->objects[group - 1] + 1u) & 1023 : 0;
+	uint32_t const first = groupFirst(v, group);
 	for (uint32_t n = v->objects[group];; n = (n - 1) & 1023) {
 		const uint8_t* const o = vb->s.vip + 0x3E000 + n * 8;
-		// Lines from 225 on are above the picture: how far isn't known, and nothing shows until -7
-		int y = half(o + 4) & 0xFF;
-		y = y > VB_HEIGHT ? y - 256 : y;
+		int const y = objectLine(o);
 		uint32_t const eyes = half(o + 2);
 		if ((eyes & 0xC000) && y < to->top + 8 && y + 8 > to->top) {
 			uint32_t const cell = half(o + 6);
@@ -228,9 +346,10 @@ static void drawBlock(struct Vb* vb) {
 	v->backgroundNow = v->background;
 }
 
-static void blockStart(struct VbVip* v, int32_t at) {
+static void blockStart(struct Vb* vb, int32_t at) {
+	struct VbVip* const v = &vb->s.vipRegs;
 	v->blockFrom = at;
-	v->blockAt = at + BLOCK_CLOCKS;
+	v->blockAt = at + blockClocks(vb, v->block);
 	if (v->block == v->compare) {
 		v->pending |= SBHIT;
 	}
@@ -241,7 +360,8 @@ static void drawingStop(struct VbVip* v) {
 	v->blockAt = VB_NEVER;
 }
 
-static void gameFrame(struct VbVip* v, int32_t at) {
+static void gameFrame(struct Vb* vb, int32_t at) {
+	struct VbVip* const v = &vb->s.vipRegs;
 	v->pending |= GAMESTART;
 	if (v->drawing) {
 		v->overtime = true;
@@ -256,7 +376,7 @@ static void gameFrame(struct VbVip* v, int32_t at) {
 		v->drawing = true;
 		v->overtime = false;
 		v->block = 0;
-		blockStart(v, at);
+		blockStart(vb, at);
 	}
 }
 
@@ -301,7 +421,7 @@ static void displayStage(struct Vb* vb, unsigned stage) {
 			v->frameCount--;
 		} else {
 			v->frameCount = v->frameCycle;
-			gameFrame(v, 0);
+			gameFrame(vb, 0);
 		}
 		break;
 	case 1:
@@ -330,7 +450,7 @@ void vipRun(struct Vb* vb, int32_t now) {
 		if (v->blockAt <= now && v->blockAt <= stage) {
 			drawBlock(vb);
 			if (++v->block < BLOCKS) {
-				blockStart(v, v->blockAt);
+				blockStart(vb, v->blockAt);
 			} else {
 				v->block = BLOCKS - 1;
 				v->drawn = true;
@@ -441,11 +561,11 @@ void vipLoaded(struct Vb* vb) {
 	boolLoaded(&v->drawn);
 	boolLoaded(&v->xpen);
 	boolLoaded(&v->overtime);
-	timeLoaded(&v->blockAt, BLOCK_CLOCKS);
+	timeLoaded(&v->blockAt, BLOCK_MOST);
 	if (!v->drawing || v->blockAt == VB_NEVER) {
 		drawingStop(v);
 	}
-	if (v->blockFrom < -VB_FRAME || v->blockFrom > VB_FRAME) {
+	if (v->blockFrom < -BLOCK_MOST || v->blockFrom > VB_FRAME) {
 		v->blockFrom = 0;
 	}
 	v->stage = v->stage > STAGES ? STAGES : v->stage;

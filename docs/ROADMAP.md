@@ -4,36 +4,38 @@ An emulator of Nintendo's Virtual Boy.
 
 ## Where it stands
 
-The skeleton builds: the core for x86-64 and 64-bit ARM, the app for 64-bit ARM. It loads cartridges
-(.vb, .zip, .7z), takes save states and keeps battery RAM. The V810 runs programs from the
-memory map, without waits, the Virtual Boy's own instructions, ports, picture or sound.
+Games show pictures and take input: the V810 with the Virtual Boy's own instructions, the timer, the pad's
+port, the VIP with every kind of world, and battery RAM. There's no sound, and the second D-pad has no
+place on a handheld's pad yet. The first look, on 2026-12-26: of the library and the test programs, 122 in
+all, 113 showed a picture within 1500 frames. Of the nine others, six waited for the end of a drawing that
+had been turned on in the same write as its reset, which works now, and three are the same demo (below).
 
-## Decisions
+## Sources
 
-- **The V810 is Arqulators'** (`cpu/v810`), with the Virtual Boy's own instructions given by this
-  emulator (`V810_MORE`) and its bus timing by the bus. arqVB pins fd2a320, which arqPCE checked with
-  the PC-FX; changes for the Virtual Boy go on the branch `arqvb`, and arqPCE checks any to shared files. The recompiler comes after the interpreter is right.
-- **One emulated clock**, the processor's 20 MHz. The timer, the VIP and the VSU work out their state
-  from it when a program looks or when something is due. No host time.
-- **State is one flat struct** (`struct VbState`), versioned, tied to the game by its checksum, and
-  brought into range after it loads.
-- **Both eyes are always drawn.** Leaving one out is a speed option for later, only where a program
-  can't tell.
-- **A cartridge's size must be a power of two.** The vectors are at the end of the address space, so
-  where another size would sit isn't known.
-- **Achievements' memory** is as rcheevos has it: RAM at 05000000, cartridge RAM at 06000000, 64 KB each.
+The Sacred Tech Scroll (May 2026), the Programmers Manual 0.521, Nintendo's 1995 symposium slides and NEC's
+V810 manuals, kept in ~/arqVB-refs with the test programs. The VIP's
+drawing time is from measurements on a console: skyfloogle.github.io/vip-timing. Not copied here.
 
-## To check against a document
+## What no document says
 
-These are from general knowledge, and in the code or about to be:
+Each is a guess in the code, to be measured on a console or worked out from what programs need:
 
-- a frame's length (400,000 clocks, 50 a second) and where in it each eye is shown and drawing starts;
-- the sound's rate (a sample each 480 clocks);
-- the pad's word and how long the hardware read of it takes;
-- the size of the cartridge's RAM and whether it repeats, and its 8-bit bus;
-- the waits of each area, and what WCR changes;
-- the VIP's drawing time for each kind of world, and what overrunning does;
-- MPYHW, REV, XB, XH, CLI and SEI: encodings, flags and clocks.
+- **Waits.** ROM has 2, or 1 by the wait controller, on a bus cycle of 2 clocks. One console measurement
+  puts work RAM at 1 clock less than the faster ROM, and reads of the VIP's memory at 5 more than the RAM;
+  another says RAM and the faster ROM are the same. The first is used. The VIP's writes, the VSU and the
+  ports aren't known: none are counted.
+- **Programs outside the instruction cache.** Fetching is added to the instruction's own clocks, though the
+  processor does both at once: too slow by some amount. A demo that leaves the cache off gets its first
+  timer interrupt before it has a handler, and never gets on.
+- **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
+- **When the frame buffers swap.** At a game frame, if drawing was done since the last one.
+- **CTA**, which the mirrors' servo sets: always the middle of the table here.
+- **What unused addresses and bits read.** 0 here.
+- **The order of XPRST and XPEN in one write.** Reset first, then drawing on: programs wait for its end.
+- **A world lower than 8 lines.** The scroll says 8 is the least; the measurements say a world fills the 8
+  lines it starts in, from there on. The second is used.
+- **A byte written to an even VIP register** also takes the register's next 8 bits; the shared V810 gives
+  the bus only the byte. Needs a small change there.
 
 ## 1. First games
 
@@ -69,4 +71,3 @@ The recompiler, then the VIP's drawing, measured on an RK3566 with both eyes dra
 
 - What the picture shows by default, and the choices.
 - Where the second D-pad goes on a handheld.
-- The documents and test programs to download.
