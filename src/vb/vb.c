@@ -151,6 +151,7 @@ static inline bool more(struct V810* c, uint32_t op, uint32_t low) {
 #define V810_BEGIN busBegin
 #define V810_UNCACHED busProgram
 #define V810_JUMP_CLOCKS busJump
+#define V810_SYSTEM_CLOCKS 8 // the scroll's; NEC's tables leave the two out
 #define V810_FETCH(m, c, a) load(m, a, 2)
 #define V810_LD8(m, c, a) loadClocks(m, c, a, 1)
 #define V810_LD16(m, c, a) loadClocks(m, c, a, 2)

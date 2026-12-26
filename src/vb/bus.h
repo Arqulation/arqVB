@@ -18,7 +18,7 @@ enum {
 	BUS_STORE_WAIT = 2,     // from the store to when it may have the bus
 	BUS_QUEUE = 6,          // bytes of program fetched ahead
 	BUS_JUMP = 5,           // a branch taken, or a jump
-	BUS_FLAGS = 2,          // more for a branch right after what set its flags
+	BUS_FLAGS = 2,          // more for a branch on flags right after what set them
 };
 
 // The clocks of a halfword
@@ -155,7 +155,8 @@ static inline void busBegin(struct Vb* vb, struct V810* c, uint32_t op) {
 	}
 	b->before = b->op;
 	b->op = (uint8_t) (op >> 10);
-	if (b->op >= 0x20 && b->op < 0x28 && (flags >> b->before & 1)) {
+	// BR and the branch that's never taken ask nothing of the flags, so they don't wait
+	if (b->op >= 0x20 && b->op < 0x28 && (op >> 9 & 7) != 5 && (flags >> b->before & 1)) {
 		c->clock += BUS_FLAGS;
 	}
 }
