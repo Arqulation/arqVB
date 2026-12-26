@@ -23,13 +23,12 @@ drawing time is from measurements on a console: skyfloogle.github.io/vip-timing.
 Each is a guess in the code, to be measured on a console or worked out from what programs need:
 
 - **The bus** (`src/vb/bus.h`) is a model fitted to a console's figures for 12 loops, with the cache on and off, in
-  three areas: 1.6% off on average (`vbtiming` prints them all). A halfword takes 3 clocks in the RAM, 4 in ROM on
-  its faster setting, 8 to read the VIP's memory and 4 to write it; a refresh takes 8 in every 320. Taken from
-  the same figures but not measured by themselves: the slower ROM setting (5), the cartridge's RAM (3), jumps
+  three areas: 1.6% off on average (`vbtiming` prints them all). A halfword takes 3 clocks in the RAM, 4 in ROM (3 on
+  its faster setting, as another console test has it), 8 to read the VIP's memory and 4 to write it; a refresh takes 8 in every 320. Taken from
+  the same figures but not measured by themselves: the cartridge's RAM (3), jumps
   that aren't branches, and jumps to an address that's a multiple of 4. The worst fits are stores of words to the
   RAM with the cache off (8 to 26% slow) and two loads and two stores there (up to 11% slow).
   The figures were taken with the displays off; whether the VIP is slower while it draws isn't known.
-- **Bit strings and CAXI** add the bus's clocks to NEC's, which already have some: too slow by an unknown amount.
 - **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
 - **When the frame buffers swap.** At a game frame, if drawing was done since the last one.
 - **The start of a sound with an envelope.** The scroll's author heard 5 to 10 ms of silence first, without knowing
