@@ -77,7 +77,14 @@ int main(int argc, char** argv) {
 		vbLoaded(&vb);
 		vbRun(&vb, buttons);
 		vbRun(&vb, 0);
-		differ += memcmp(&after, &vb.s, sizeof after) != 0;
+		if (memcmp(&after, &vb.s, sizeof after)) {
+			for (size_t i = 0; i < sizeof after && differ < 3; i++) {
+				if (((const uint8_t*) &after)[i] != ((const uint8_t*) &vb.s)[i]) {
+					printf("round %d: byte %zu is %02X, not %02X\n", round, i, ((const uint8_t*) &vb.s)[i], ((const uint8_t*) &after)[i]);
+				}
+			}
+			differ++;
+		}
 		// The registers of every part, now and then the memories
 		vb.s = kept;
 		size_t const most = any(4) ? offsetof(struct VbState, wram) : sizeof vb.s;

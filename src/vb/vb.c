@@ -266,6 +266,10 @@ void vbStep(struct Vb* vb) {
 void vbLoaded(struct Vb* vb) {
 	struct VbState* const s = &vb->s;
 	cpuLoaded(&s->cpu);
+	boolLoaded(&s->cpu.nmi);
+	boolLoaded(&s->cpu.halted);
+	boolLoaded(&s->cpu.dead);
+	boolLoaded(&s->cpu.loaded);
 	busLoaded(&s->bus);
 	if (s->cpu.clock < 0 || s->cpu.clock >= VB_FRAME) {
 		s->cpu.clock = 0;

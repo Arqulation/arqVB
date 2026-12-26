@@ -173,20 +173,25 @@ static inline int32_t busJump(struct Vb* vb, const struct V810* c) {
 	return BUS_JUMP;
 }
 
+// A time in a new frame. One long gone does nothing more, so it stops at a frame ago: it would come round otherwise.
+static inline int32_t busPast(int32_t time) {
+	return time < -VB_FRAME ? -VB_FRAME : time;
+}
+
 static inline void busFrame(struct VbBus* b) {
-	b->free -= VB_FRAME;
-	b->refresh -= VB_FRAME;
-	b->stored[0] -= VB_FRAME;
-	b->stored[1] -= VB_FRAME;
-	b->storeEnd -= VB_FRAME;
-	b->readyAt -= VB_FRAME;
-	b->spaceAt -= VB_FRAME;
+	b->free = busPast(b->free - VB_FRAME);
+	b->refresh = busPast(b->refresh - VB_FRAME);
+	b->stored[0] = busPast(b->stored[0] - VB_FRAME);
+	b->stored[1] = busPast(b->stored[1] - VB_FRAME);
+	b->storeEnd = busPast(b->storeEnd - VB_FRAME);
+	b->readyAt = busPast(b->readyAt - VB_FRAME);
+	b->spaceAt = busPast(b->spaceAt - VB_FRAME);
 }
 
 static inline void busLoaded(struct VbBus* b) {
 	int32_t* const times[] = { &b->free, &b->refresh, &b->stored[0], &b->stored[1], &b->storeEnd, &b->readyAt, &b->spaceAt };
 	for (unsigned i = 0; i < sizeof times / sizeof *times; i++) {
-		*times[i] = *times[i] < -2 * VB_FRAME ? -2 * VB_FRAME : *times[i] > VB_FRAME ? VB_FRAME : *times[i];
+		*times[i] = busPast(*times[i] > VB_FRAME ? VB_FRAME : *times[i]);
 	}
 	b->stores = b->stores > 2 ? 2 : b->stores;
 	b->queue = b->queue > BUS_QUEUE ? BUS_QUEUE : b->queue & ~1;

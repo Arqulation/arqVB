@@ -88,6 +88,11 @@ x86 without a screen: games, menus and options. Left: the app and its controls o
 Run-ahead, rewind and netplay exact on every build; damaged states safe; achievements checked with a
 real set.
 
+`statefuzz` runs a game's good states on and damages others: on six games, 400 rounds each, every good one ran on the same,
+x86 and AArch64 came out the same, and the sanitizers found nothing (gcc -fsanitize=address,undefined, linked
+statically, on a machine that isn't the desktop). rcheevos' own code finds all its 128 KB at the right addresses. Left:
+rewind, run-ahead and netplay in the app, ARMv7, and a real set, which needs an account.
+
 ## 5. Speed
 
 The recompiler, then the VIP's drawing, measured on an RK3566 with both eyes drawn.
