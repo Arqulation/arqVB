@@ -49,6 +49,8 @@ add_executable(coreopttest tests/coreopttest.c)
 target_include_directories(coreopttest PRIVATE libretro)
 target_compile_definitions(coreopttest PRIVATE ARQ_VB_VERSION="${ARQ_VB_VERSION}")
 target_link_libraries(coreopttest arq_vb arqulators-libretro arqulators-archive ZLIB::ZLIB)
+add_executable(statefuzz tests/statefuzz.c)
+target_link_libraries(statefuzz arq_vb)
 add_executable(vbtiming tests/vbtiming.c)
 target_link_libraries(vbtiming arq_vb m)
 # Runs a game with nothing around it and tells where it is
