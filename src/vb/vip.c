@@ -50,7 +50,7 @@ static inline int32_t extend(uint32_t v, unsigned bits) {
 // Drawing, 8 lines at a time
 
 struct Lines {
-	uint8_t dots[8][VB_WIDTH];
+	uint8_t dots[8][VB_WIDTH + 8]; // 8 more, as dots go in by eights
 	int top; // the first one's place in the picture
 };
 
@@ -64,6 +64,44 @@ static inline void dot(uint8_t* to, uint32_t cell, const uint16_t* palettes, uin
 	if (c) {
 		*to = palettes[cell >> 14] >> 2 * c & 3;
 	}
+}
+
+// A palette's levels, each in all 8 bytes, for dots(): 0 is see-through
+struct Levels {
+	uint64_t of[4];
+};
+
+static inline struct Levels levelsOf(uint16_t palette) {
+	struct Levels l = { { 0 } };
+	for (unsigned c = 1; c < 4; c++) {
+		l.of[c] = (palette >> 2 * c & 3) * UINT64_C(0x0101010101010101);
+	}
+	return l;
+}
+
+// A character's line from its dot at first on, at most count of them: the leftmost in the lowest byte, as every
+// machine this is built for has it in memory. All 8 bytes there are written.
+static inline void dots(uint8_t* to, uint32_t cell, const struct Levels* levels, uint32_t line, int first, int count) {
+	if (!line) {
+		return;
+	}
+	// The line's bits apart, 2 to a byte
+	uint64_t v = (line | (uint64_t) line << 24) & UINT64_C(0x000000FF000000FF);
+	v = (v | v << 12) & UINT64_C(0x000F000F000F000F);
+	v = (v | v << 6) & UINT64_C(0x0303030303030303);
+	if (cell & 0x2000) {
+		v = __builtin_bswap64(v);
+	}
+	v >>= 8 * first;
+	if (count < 8) {
+		v &= (UINT64_C(1) << 8 * count) - 1;
+	}
+	uint64_t const low = (v & UINT64_C(0x0101010101010101)) * 0xFF, high = (v >> 1 & UINT64_C(0x0101010101010101)) * 0xFF;
+	const uint64_t* const of = levels[cell >> 14].of;
+	uint64_t old;
+	memcpy(&old, to, 8);
+	old = (old & ~(low | high)) | (low & ~high & of[1]) | (high & ~low & of[2]) | (low & high & of[3]);
+	memcpy(to, &old, 8);
 }
 
 struct Background {
@@ -86,7 +124,7 @@ static inline uint32_t cellLine(const struct Vb* vb, uint32_t cell, int32_t y) {
 	return character(vb, cell & 0x7FF, cell & 0x1000 ? 7 - (y & 7) : y & 7);
 }
 
-static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, struct Lines* to) {
+static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, const struct Levels* levels, struct Lines* to) {
 	const uint8_t* const high = vb->s.vip + 0x20000;
 	const uint16_t* const palettes = vb->s.vipRegs.palettes;
 	uint32_t const head = half(w);
@@ -141,12 +179,10 @@ static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, struc
 		}
 		for (int column = left; column < right;) {
 			uint32_t const cell = cellAt(&b, x, y);
-			uint32_t const dots = cellLine(vb, cell, y);
-			do {
-				dot(out + column, cell, palettes, dots, x & 7);
-				column++;
-				x++;
-			} while (column < right && (x & 7));
+			int const count = 8 - (x & 7) < right - column ? 8 - (x & 7) : right - column;
+			dots(out + column, cell, levels, cellLine(vb, cell, y), x & 7, count);
+			column += count;
+			x += count;
 		}
 	}
 }
@@ -269,7 +305,7 @@ static int32_t blockClocks(const struct Vb* vb, int32_t block) {
 	return clocks;
 }
 
-static void drawObjects(const struct Vb* vb, unsigned group, struct Lines* to) {
+static void drawObjects(const struct Vb* vb, unsigned group, const struct Levels* levels, struct Lines* to) {
 	const struct VbVip* const v = &vb->s.vipRegs;
 	uint32_t const first = groupFirst(v, group);
 	for (uint32_t n = v->objects[group];; n = (n - 1) & 1023) {
@@ -284,17 +320,16 @@ static void drawObjects(const struct Vb* vb, unsigned group, struct Lines* to) {
 					continue;
 				}
 				int const x = jx + (eye ? jp : -jp);
+				int const skipped = x < 0 ? -x : 0, end = x + 8 > VB_WIDTH ? VB_WIDTH - x : 8;
+				if (skipped >= end) {
+					continue;
+				}
 				for (int i = 0; i < 8; i++) {
 					int const line = to[eye].top + i - y;
 					if (line < 0 || line > 7) {
 						continue;
 					}
-					uint32_t const dots = cellLine(vb, cell, line);
-					for (int k = 0; k < 8; k++) {
-						if (x + k >= 0 && x + k < VB_WIDTH) {
-							dot(&to[eye].dots[i][x + k], cell, v->palettes + 4, dots, k);
-						}
-					}
+					dots(to[eye].dots[i] + x + skipped, cell, levels, cellLine(vb, cell, line), skipped, end - skipped);
 				}
 			}
 		}
@@ -311,6 +346,10 @@ static void drawBlock(struct Vb* vb) {
 		memset(lines[eye].dots, v->backgroundNow, sizeof lines[eye].dots);
 		lines[eye].top = v->block * 8;
 	}
+	struct Levels levels[8];
+	for (int i = 0; i < 8; i++) {
+		levels[i] = levelsOf(v->palettes[i]);
+	}
 	unsigned group = 3;
 	for (int n = 31; n >= 0; n--) {
 		const uint8_t* const w = vb->s.vip + 0x3D800 + n * 32;
@@ -322,24 +361,26 @@ static void drawBlock(struct Vb* vb) {
 			continue;
 		}
 		if ((head >> 12 & 3) == 3) {
-			drawObjects(vb, group, lines);
+			drawObjects(vb, group, levels + 4, lines);
 			group = (group - 1) & 3;
 			continue;
 		}
 		for (unsigned eye = 0; eye < VB_EYES; eye++) {
 			if (head & 0x8000 >> eye) {
-				drawWorld(vb, w, eye, &lines[eye]);
+				drawWorld(vb, w, eye, levels, &lines[eye]);
 			}
 		}
 	}
 	for (unsigned eye = 0; eye < VB_EYES; eye++) {
 		uint8_t* const out = vb->s.vip + framebuffer(eye, !v->shown) + v->block * 2;
-		for (int x = 0; x < VB_WIDTH; x++) {
-			uint16_t column = 0;
-			for (int i = 0; i < 8; i++) {
-				column |= (uint16_t) (lines[eye].dots[i][x] << 2 * i);
+		uint16_t columns[VB_WIDTH] = { 0 };
+		for (int i = 0; i < 8; i++) {
+			for (int x = 0; x < VB_WIDTH; x++) {
+				columns[x] |= (uint16_t) (lines[eye].dots[i][x] << 2 * i);
 			}
-			memcpy(out + x * 64, &column, 2);
+		}
+		for (int x = 0; x < VB_WIDTH; x++) {
+			memcpy(out + x * 64, columns + x, 2);
 		}
 	}
 	// A new background colour is used after the first 8 lines
