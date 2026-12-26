@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 // vbrun <game.vb> [frames]: runs it and prints where the processor is and what the VIP is set to
 
@@ -56,6 +57,16 @@ int main(int argc, char** argv) {
 		printf("not loaded: %s\n", why);
 		return 1;
 	}
+	// VBRUN_SAVE=file: the battery's RAM, read from there if it's there, and written back at the end
+	const char* const save = getenv("VBRUN_SAVE");
+	static uint8_t before[VB_SRAM];
+	FILE* const kept = save ? fopen(save, "rb") : NULL;
+	if (kept) {
+		size_t const got = fread(vb.s.sram, 1, VB_SRAM, kept);
+		fclose(kept);
+		printf("save: %zu bytes read\n", got);
+	}
+	memcpy(before, vb.s.sram, VB_SRAM);
 	int const frames = argc > 2 ? atoi(argv[2]) : 600;
 	for (int i = 0; i < frames; i++) {
 #ifdef VB_TRACE
@@ -119,6 +130,31 @@ int main(int argc, char** argv) {
 		}
 	}
 	printf("frame buffers: left %u %u, right %u %u\n", buffers[0], buffers[1], buffers[2], buffers[3]);
+	if (save) {
+		unsigned set = 0, changed = 0, last = 0;
+		for (unsigned i = 0; i < VB_SRAM; i++) {
+			set += vb.s.sram[i] != 0;
+			changed += vb.s.sram[i] != before[i];
+			last = vb.s.sram[i] ? i : last;
+		}
+		printf("save: %u bytes set, the last at %04X, %u changed in this run\n", set, last, changed);
+		FILE* const out = fopen(save, "wb");
+		if (out) {
+			fwrite(vb.s.sram, 1, VB_SRAM, out);
+			fclose(out);
+		}
+	}
+	// All zero in what never wrote to it
+	unsigned waves = 0;
+	for (int i = 0; i < 5 * 32; i++) {
+		waves += vb.s.vsu.waves[i / 32][i % 32] != 0;
+	}
+	printf("vsu: %u samples of waves;", waves);
+	for (int i = 0; i < 6; i++) {
+		const struct VbChannel* const c = &vb.s.vsu.channels[i];
+		printf(" %02X/%02X/%02X%02X/%03X/%u", c->interval, c->levels, c->envelope0, c->envelope1, c->written, c->wave);
+	}
+	printf("\n");
 	printf("chcw %X; bytes set: characters %u, first 4 maps %u, frame buffer %u\n", vb.s.cpu.chcw, used[0], used[1], used[2]);
 	const struct VbPorts* const t = &vb.s.ports;
 	printf("timer %04X of %04X zero %d line %d tick %d\npalettes", t->counter, t->reload, t->zero, t->timerLine, t->tick);

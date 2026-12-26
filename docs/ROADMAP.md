@@ -44,6 +44,7 @@ Each is a guess in the code, to be measured on a console or worked out from what
   is shown first after a reset isn't known: 0 here.
 - **The start of a sound with an envelope.** The scroll's author heard 5 to 10 ms of silence first, without knowing
   why. Not done here.
+- **The VSU at addresses with bit 1 set.** Nothing is written there here.
 - **CTA**, which the mirrors' servo sets: always the middle of the table here.
 - **What unused addresses and bits read.** 0 here.
 - **The order of XPRST and XPEN in one write.** Reset first, then drawing on: programs wait for its end.
