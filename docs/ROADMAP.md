@@ -65,7 +65,8 @@ Done when the first games show pictures and take input.
 1. Line-shifted and affine worlds, and the drawing done in blocks of 8 lines in the time it takes.
 2. The column table and the display's own timing.
 3. The VSU: five wave channels, sweep and modulation, noise.
-4. Battery saves in the size a cartridge has.
+4. Battery saves: done, 64 KB for every game. The cartridges sold have 8 KB (MAME's list), which would repeat through the
+   64, but homebrew may have more and nothing in a file says how much.
 
 Done when every game of the library starts and the test programs pass.
 
