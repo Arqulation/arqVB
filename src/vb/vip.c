@@ -413,7 +413,8 @@ void vipWrite(struct Vb* vb, uint32_t a, uint16_t n) {
 	case REST: v->rest = n & 0xFF; break;
 	case FRMCYC: v->frameCycle = n & 15; break;
 	case XPCTRL:
-		v->xpen = (n & XP_ON) && !(n & XP_RESET);
+		// A write with both resets first and then has drawing on: programs do it and wait for its end
+		v->xpen = n & XP_ON;
 		v->compare = n >> 8 & 31;
 		if (n & XP_RESET) {
 			drawingStop(v);

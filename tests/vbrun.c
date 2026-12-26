@@ -45,6 +45,26 @@ int main(int argc, char** argv) {
 			v->pending, v->enabled, v->dpctrl, v->xpen, v->brightness[0], v->brightness[1], v->brightness[2], v->frameCycle,
 			v->shown, vb.s.ports.tcr, vb.s.ports.scr);
 	}
+	const struct VbPorts* const t = &vb.s.ports;
+	printf("timer %04X of %04X zero %d line %d tick %d\npalettes", t->counter, t->reload, t->zero, t->timerLine, t->tick);
+	for (int k = 0; k < 8; k++) {
+		printf(" %02X", vb.s.vipRegs.palettes[k]);
+	}
+	printf(" background %d objects", vb.s.vipRegs.background);
+	for (int k = 0; k < 4; k++) {
+		printf(" %d", vb.s.vipRegs.objects[k]);
+	}
+	for (int w = 31; w >= 0; w--) {
+		const uint8_t* const p = vb.s.vip + 0x3D800 + w * 32;
+		printf("\nworld %d", w);
+		for (int k = 0; k < 11; k++) {
+			printf(" %04X", half(p + k * 2));
+		}
+		if (half(p) & 0x40) {
+			break;
+		}
+	}
+	printf("\n");
 	vbFree(&vb);
 	return 0;
 }
