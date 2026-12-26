@@ -21,13 +21,14 @@ drawing time is from measurements on a console: skyfloogle.github.io/vip-timing.
 
 Each is a guess in the code, to be measured on a console or worked out from what programs need:
 
-- **Waits.** ROM has 2, or 1 by the wait controller, on a bus cycle of 2 clocks. One console measurement
-  puts work RAM at 1 clock less than the faster ROM, and reads of the VIP's memory at 5 more than the RAM;
-  another says RAM and the faster ROM are the same. The first is used. The VIP's writes, the VSU and the
-  ports aren't known: none are counted.
-- **Programs outside the instruction cache.** Fetching is added to the instruction's own clocks, though the
-  processor does both at once: too slow by some amount. A demo that leaves the cache off gets its first
-  timer interrupt before it has a handler, and never gets on.
+- **The bus** (`src/vb/bus.h`) is a model fitted to a console's figures for 12 loops, with the cache on and off, in
+  three areas: 1.6% off on average (`vbtiming` prints them all). A halfword takes 3 clocks in the RAM, 4 in ROM on
+  its faster setting, 8 to read the VIP's memory and 4 to write it; a refresh takes 8 in every 320. Taken from
+  the same figures but not measured by themselves: the slower ROM setting (5), the cartridge's RAM (3), jumps
+  that aren't branches, and jumps to an address that's a multiple of 4. The worst fits are stores of words to the
+  RAM with the cache off (8 to 26% slow) and two loads and two stores there (up to 11% slow).
+  The figures were taken with the displays off; whether the VIP is slower while it draws isn't known.
+- **Bit strings and CAXI** add the bus's clocks to NEC's, which already have some: too slow by an unknown amount.
 - **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
 - **When the frame buffers swap.** At a game frame, if drawing was done since the last one.
 - **CTA**, which the mirrors' servo sets: always the middle of the table here.
