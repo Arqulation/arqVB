@@ -99,6 +99,23 @@ netplay between two devices, and a real set, which needs an account.
 
 The recompiler, then the VIP's drawing, measured on an RK3566 with both eyes drawn.
 
+The drawing went first, eight dots at a time instead of one: pictures, sound and states are the same as before in
+122 of 122 games and test programs. Frames a second on an RK3566 at 1.8 GHz over the first 2,000 frames, 50 being full
+speed, with the slowest second in brackets. Later levels aren't measured.
+
+| Game | One dot at a time | Eight |
+|---|---|---|
+| A maze shooter, Japanese | 69 (59) | 99 (89) |
+| The same, American | 72 (61) | 102 (89) |
+| A platformer | 101 (63) | 115 (83) |
+| Bowling | 101 (67) | 116 (89) |
+| Squash | 85 (71) | 99 (93) |
+| A fixed shooter | 125 (85) | 147 (88) |
+| Golf | 127 (87) | 133 (96) |
+| An unreleased ball game | 111 (96) | 120 (105) |
+
+What's left is mostly the processor.
+
 ## Defaults that may change
 
 - What the picture shows by default: the left eye in red.
