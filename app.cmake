@@ -19,8 +19,10 @@ set(APP_ARCHIVED vb vboy bin)
 set(APP_SYSTEMS virtualboy)
 set(APP_SYSTEM_virtualboy "Virtual Boy" vb vboy "nintendo virtual boy" "nintendo - virtual boy")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,
-# Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3. The second D-pad isn't given a place yet.
-set(APP_KEYS Z NONE BACKSPACE RETURN UP DOWN LEFT RIGHT X NONE Q W NONE NONE NONE NONE)
+# Start, Up, Down, Left, Right, A, X, L, R, L2, R2, L3, R3; then each stick's up, down, left and right. The right
+# stick is the second D-pad.
+set(APP_KEYS Z NONE BACKSPACE RETURN UP DOWN LEFT RIGHT X NONE Q W NONE NONE NONE NONE
+	NONE NONE NONE NONE I K J L)
 set(APP_BUTTON_NAMES B - Select Start "Left Up" "Left Down" "Left Left" "Left Right" A - L R - - - -)
 set(APP_BUTTON_ORDER 4 5 6 7 8 0 10 11 2 3)
 set(APP_HELP_SWAP "Off: the buttons as the console has them. On: A and B swap, and X and Y.")
