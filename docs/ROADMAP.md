@@ -28,7 +28,11 @@ Each is a guess in the code, to be measured on a console or worked out from what
   the same figures but not measured by themselves: the cartridge's RAM (3), jumps
   that aren't branches, and jumps to an address that's a multiple of 4. The worst fits are stores of words to the
   RAM with the cache off (8 to 26% slow) and two loads and two stores there (up to 11% slow).
-  The figures were taken with the displays off; whether the VIP is slower while it draws isn't known.
+  With one more clock to use what was just loaded, a second console test (Guy Perfect's "speedy", 2013) comes out
+  right for the RAM and the ROM: six results, five within 0.01% and the slower ROM's reads 0.5% fast.
+- **The VIP's memory while the displays are on.** That second test ran with them on, and there its reads take about
+  2 clocks more than here (the result 2.8% off) and its writes a little more (0.8%). The first test had them off. Nothing
+  says when the VIP holds the processor up, so it isn't done.
 - **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
 - **When the frame buffers swap.** At a game frame, if drawing was done since the last one.
 - **The start of a sound with an envelope.** The scroll's author heard 5 to 10 ms of silence first, without knowing
