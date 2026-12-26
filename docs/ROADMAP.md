@@ -90,8 +90,10 @@ real set.
 
 `statefuzz` runs a game's good states on and damages others: on six games, 400 rounds each, every good one ran on the same,
 x86 and AArch64 came out the same, and the sanitizers found nothing (gcc -fsanitize=address,undefined, linked
-statically, on a machine that isn't the desktop). rcheevos' own code finds all its 128 KB at the right addresses. Left:
-rewind, run-ahead and netplay in the app, ARMv7, and a real set, which needs an account.
+statically, on a machine that isn't the desktop). rcheevos' own code finds all its 128 KB at the right addresses. In the
+app, rewinding shows the same pictures in reverse and playing on shows them again, with run-ahead (2 frames) and
+without; and two copies of it played 25 seconds of netplay on one machine with no state differing at its checks. Left:
+ARMv7, netplay between two devices, and a real set, which needs an account.
 
 ## 5. Speed
 
