@@ -9,8 +9,10 @@ port, the VIP with every kind of world, and battery RAM. The sound chip plays al
 The second D-pad has no
 place on a handheld's pad yet. The first look, on 2026-12-26: of the library and the test programs, 122 in
 all, 113 showed a picture within 1500 frames. Of the nine others, four waited for the end of a drawing that
-had been turned on in the same write as its reset, which works now; three are versions of one demo (below);
-and two draw something but were dark when looked at, after presses of Start.
+had been turned on in the same write as its reset, which works now; and
+three are versions of one demo. It turns a 10 ms timer on, clears about 12 KB of RAM with the cache off, and only then says
+where its interrupts go: by the bus's clocks here the first one comes too early, and nothing acknowledges it. A
+console may well stop there too; nobody has said. The other two, and two golf games that stay very dim, are being looked at.
 
 ## Sources
 

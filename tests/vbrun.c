@@ -90,6 +90,29 @@ int main(int argc, char** argv) {
 		used[1] += vb.s.vip[0x20000 + k] != 0;
 		used[2] += vb.s.vip[k & 0x5FFF] != 0;
 	}
+	unsigned dots[2][256] = { { 0 } }, buffers[4] = { 0 };
+	for (int eye = 0; eye < 2; eye++) {
+		for (int i = 0; i < VB_WIDTH * VB_HEIGHT; i++) {
+			dots[eye][vb.picture[eye][i / VB_WIDTH][i % VB_WIDTH]]++;
+		}
+		printf("eye %d's lights:", eye);
+		for (int i = 0; i < 256; i++) {
+			if (dots[eye][i]) {
+				printf(" %d:%u", i, dots[eye][i]);
+			}
+		}
+		printf("; columns");
+		for (unsigned i = 0x50; i < 0xB0; i += 12) {
+			printf(" %02X%02X", vb.s.vip[0x3DC01 + eye * 0x200 + i * 2], vb.s.vip[0x3DC00 + eye * 0x200 + i * 2]);
+		}
+		printf("\n");
+	}
+	for (unsigned k = 0; k < 0x6000; k++) {
+		for (unsigned i = 0; i < 4; i++) {
+			buffers[i] += vb.s.vip[i * 0x8000 + k] != 0;
+		}
+	}
+	printf("frame buffers: left %u %u, right %u %u\n", buffers[0], buffers[1], buffers[2], buffers[3]);
 	printf("chcw %X; bytes set: characters %u, first 4 maps %u, frame buffer %u\n", vb.s.cpu.chcw, used[0], used[1], used[2]);
 	const struct VbPorts* const t = &vb.s.ports;
 	printf("timer %04X of %04X zero %d line %d tick %d\npalettes", t->counter, t->reload, t->zero, t->timerLine, t->tick);
