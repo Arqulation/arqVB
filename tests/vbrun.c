@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
 	static uint8_t rom[VB_ROM_MOST];
 	FILE* const f = argc > 1 ? fopen(argv[1], "rb") : NULL;
 	if (!f) {
-		fprintf(stderr, "usage: vbrun <game.vb> [frames]\n");
+		fprintf(stderr, "usage: vbrun <game.vb> [frames [buttons,from,to]...]  (buttons in hex, VB_PAD_*)\n");
 		return 2;
 	}
 	size_t const size = fread(rom, 1, sizeof rom, f);
@@ -61,7 +61,13 @@ int main(int argc, char** argv) {
 #ifdef VB_TRACE
 		counting = i >= frames / 2;
 #endif
-		vbRun(&vb, 0);
+		unsigned pad = 0;
+		for (int k = 3; k < argc; k++) {
+			unsigned buttons;
+			int from, to;
+			pad |= sscanf(argv[k], "%x,%d,%d", &buttons, &from, &to) == 3 && i >= from && i < to ? buttons : 0;
+		}
+		vbRun(&vb, (uint16_t) pad);
 		if (i < frames - 3) {
 			continue;
 		}

@@ -12,7 +12,10 @@ all, 113 showed a picture within 1500 frames. Of the nine others, four waited fo
 had been turned on in the same write as its reset, which works now; and
 three are versions of one demo. It turns a 10 ms timer on, clears about 12 KB of RAM with the cache off, and only then says
 where its interrupts go: by the bus's clocks here the first one comes too early, and nothing acknowledges it. A
-console may well stop there too; nobody has said. The other two, and two golf games that stay very dim, are being looked at.
+console may well stop there too; nobody has said. Of the other two,
+one waits for a second console on the link cable, and the other, by the same author, probably does too. Two golf games
+that get very dim after a few presses are being looked at. (The core's tester, `coretest`, presses Start, A and Right by
+itself, so its pictures are never of a game left alone; `vbrun` presses only what it's told.)
 
 ## Sources
 
