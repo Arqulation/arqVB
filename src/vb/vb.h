@@ -9,22 +9,24 @@
 
 #include "v810.h"
 
-// The Virtual Boy. So far its processor and memory: no picture, sound or ports yet.
+// The Virtual Boy. From the Sacred Tech Scroll, NEC's V810 manuals and Nintendo's 1995
+// symposium slides; docs/ROADMAP.md lists what none of them says. No sound yet.
 
 enum {
 	VB_WIDTH = 384, VB_HEIGHT = 224,
 	VB_EYES = 2,                    // the left picture, then the right
 	VB_HZ = 20000000,
-	VB_FRAME = 400000,              // clocks in a frame, 50 a second (to check against a document)
-	VB_SAMPLE = 480,                // clocks in a sample of sound, 41,667 a second (to check too)
+	VB_FRAME = 400000,              // clocks in a frame, 50 a second
+	VB_SAMPLE = 480,                // clocks in a sample of sound, 41,667 a second
 	VB_SAMPLES_MOST = VB_FRAME / VB_SAMPLE + 1,
 	VB_WRAM = 0x10000,
 	VB_SRAM = 0x10000,
 	VB_VIP = 0x40000,               // the VIP's memory: frame buffers, characters, maps, worlds, objects
+	VB_NEVER = INT32_MAX,
 	VB_ROM_LEAST = 0x400, VB_ROM_MOST = 0x1000000,
 };
 
-// The pad's word, as a program reads it (to check against a document)
+// The pad's word, as a program reads it
 enum {
 	VB_PAD_BATTERY = 0x0001, VB_PAD_SIGNATURE = 0x0002,
 	VB_PAD_A = 0x0004, VB_PAD_B = 0x0008, VB_PAD_R = 0x0010, VB_PAD_L = 0x0020,
@@ -33,9 +35,48 @@ enum {
 	VB_PAD_START = 0x1000, VB_PAD_SELECT = 0x2000, VB_PAD_RIGHT_LEFT = 0x4000, VB_PAD_RIGHT_DOWN = 0x8000,
 };
 
+// The timer, the pad's port, the link port and the wait controller (ports.c)
+struct VbPorts {
+	int32_t tickAt;                 // when the timer's 20 us tick comes
+	int32_t padAt, linkAt;          // when the read or the transfer under way is done
+	uint16_t counter, reload;
+	uint16_t sdr;                   // the pad's word, as last read
+	uint16_t shift;                 // the pad's own register, and how many of it a program has clocked
+	uint8_t shifted;
+	uint8_t tick;                   // 0 to 4: five of them make the timer's slow tick
+	uint8_t tcr, scr, wcr, ccr, ccsr, cdtr, cdrr;
+	bool zero;                      // Z-Stat
+	bool timerLine, padLine, linkLine, signalLine;
+	bool linkWaits;                 // for a clock from the other console
+	uint8_t unused[2];
+};
+
+// The VIP's registers and where its two procedures are (vip.c)
+struct VbVip {
+	int32_t blockAt;                // when the 8 lines being drawn are done
+	int32_t blockFrom;              // when they were begun
+	uint16_t pending, enabled;      // interrupts
+	uint16_t dpctrl;                // LOCK, SYNCE, RE and DISP
+	uint16_t brightness[3], rest;
+	uint16_t cta;
+	uint16_t objects[4];
+	uint16_t palettes[8];           // the backgrounds' four, then the objects'
+	uint16_t background, backgroundNow; // as written, and as used: the first 8 lines still have the last
+	uint8_t stage;                  // of the display frame: how much of it has been done
+	uint8_t frameCycle, frameCount;
+	uint8_t compare;
+	uint8_t block;
+	uint8_t shown;                  // the frame buffer on display; the other is drawn to
+	bool drawing, drawn, xpen, overtime;
+	uint8_t busy;                   // DPBSY
+	uint8_t unused[2];
+};
+
 // All that a save state holds, as it stands
 struct VbState {
 	struct V810 cpu;                // its clock counts from the start of the frame
+	struct VbPorts ports;
+	struct VbVip vipRegs;
 	uint32_t sampleClock;           // clocks since the last sample of sound
 	uint16_t pad;
 	uint16_t unused;
@@ -48,6 +89,7 @@ struct Vb {
 	struct VbState s;
 	uint8_t* rom;                   // the machine's own copy
 	uint32_t romSize;               // a power of two: the cartridge repeats through its 16 MB
+	int32_t limit;                  // the clock when something is due next
 	uint8_t picture[VB_EYES][VB_HEIGHT][VB_WIDTH];  // the brightness of each dot
 	int16_t sound[VB_SAMPLES_MOST][2];
 	unsigned samples;               // how many the last frame made

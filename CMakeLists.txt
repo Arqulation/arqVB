@@ -18,7 +18,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(arq_vb STATIC src/vb/vb.c)
+add_library(arq_vb STATIC src/vb/vb.c src/vb/ports.c src/vb/vip.c)
 target_include_directories(arq_vb PUBLIC src)
 target_link_libraries(arq_vb PUBLIC arqulators-v810)
 target_compile_options(arq_vb PRIVATE -O3)
@@ -45,6 +45,9 @@ endif()
 # The machine's tests, and a frontend that checks the core's states replay exactly
 add_executable(vbtest tests/vbtest.c)
 target_link_libraries(vbtest arq_vb)
+# Runs a game with nothing around it and tells where it is
+add_executable(vbrun tests/vbrun.c)
+target_link_libraries(vbrun arq_vb)
 add_executable(coretest tests/coretest.c)
 target_include_directories(coretest PRIVATE arqulators/libretro)
 target_link_libraries(coretest ZLIB::ZLIB dl)

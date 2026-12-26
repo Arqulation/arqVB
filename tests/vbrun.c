@@ -1,0 +1,50 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "vb/parts.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+// vbrun <game.vb> [frames]: runs it and prints where the processor is and what the VIP is set to
+
+int main(int argc, char** argv) {
+	static struct Vb vb;
+	static uint8_t rom[VB_ROM_MOST];
+	FILE* const f = argc > 1 ? fopen(argv[1], "rb") : NULL;
+	if (!f) {
+		fprintf(stderr, "usage: vbrun <game.vb> [frames]\n");
+		return 2;
+	}
+	size_t const size = fread(rom, 1, sizeof rom, f);
+	fclose(f);
+	const char* why;
+	if (!vbLoad(&vb, rom, size, &why)) {
+		printf("not loaded: %s\n", why);
+		return 1;
+	}
+	int const frames = argc > 2 ? atoi(argv[2]) : 600;
+	for (int i = 0; i < frames; i++) {
+		vbRun(&vb, 0);
+		if (i < frames - 3) {
+			continue;
+		}
+		const struct V810* const c = &vb.s.cpu;
+		const struct VbVip* const v = &vb.s.vipRegs;
+		printf("frame %d pc %08X psw %05X ecr %08X eipc %08X fepc %08X level %d%s%s\n", i, c->pc, c->psw, c->ecr, c->eipc,
+			c->fepc, c->level, c->halted ? " halted" : "", c->dead ? " dead" : "");
+		printf("  code");
+		for (int k = -8; k < 12; k += 2) {
+			printf("%s%02X%02X", k ? " " : " >", vbPeek(&vb, c->pc + k + 1), vbPeek(&vb, c->pc + k));
+		}
+		printf("\n  regs");
+		for (int k = 0; k < 32; k++) {
+			printf(" %X", c->r[k]);
+		}
+		printf("\n  vip pending %04X enabled %04X dpctrl %04X xpen %d light %u %u %u cycle %u shown %u; tcr %02X scr %02X\n",
+			v->pending, v->enabled, v->dpctrl, v->xpen, v->brightness[0], v->brightness[1], v->brightness[2], v->frameCycle,
+			v->shown, vb.s.ports.tcr, vb.s.ports.scr);
+	}
+	vbFree(&vb);
+	return 0;
+}

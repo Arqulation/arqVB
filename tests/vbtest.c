@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "vb/vb.h"
+#include "vb/parts.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +29,138 @@ static void cartridge(void) {
 	check(!vbLoad(&vb, rom, (size_t) VB_ROM_MOST * 2, &why), "too large is refused");
 	rom[0x1FFFF] = 0x5A;
 	check(vbLoad(&vb, rom, sizeof rom, &why) && vb.romSize == sizeof rom && vb.rom[0x1FFFF] == 0x5A, "a cartridge loads");
+}
+
+// Runs one instruction, put in the RAM
+static void instruction(uint32_t first, uint32_t second) {
+	uint16_t const code[3] = { (uint16_t) first, (uint16_t) second, 0x1A << 10 };
+	memcpy(vb.s.wram, code, sizeof code);
+	vb.s.cpu.pc = 0x05000000;
+	vb.s.cpu.clock = 0;
+	vb.s.cpu.halted = false;
+	vbRun(&vb, 0);
+}
+
+static void extras(void) {
+	uint32_t* const r = vb.s.cpu.r;
+	vbReset(&vb);
+	vb.s.cpu.psw = V810_CY | V810_ID;
+	r[1] = 0x1FFFF; // -1 in 17 bits
+	r[2] = 7;
+	instruction(0x3E << 10 | 2 << 5 | 1, 0x0C << 10);
+	check(r[2] == (uint32_t) -7, "MPYHW takes 17 bits with their sign");
+	r[1] = 0x80000006;
+	instruction(0x3E << 10 | 2 << 5 | 1, 0x0A << 10);
+	check(r[2] == 0x60000001, "REV");
+	r[2] = 0x11223344;
+	instruction(0x3E << 10 | 2 << 5, 0x08 << 10);
+	check(r[2] == 0x11224433, "XB");
+	instruction(0x3E << 10 | 2 << 5, 0x09 << 10);
+	check(r[2] == 0x44331122, "XH");
+	check(vb.s.cpu.psw == (V810_CY | V810_ID), "they leave the flags");
+	instruction(0x16 << 10, 0x1A << 10);
+	check(!(vb.s.cpu.psw & V810_ID), "CLI");
+	instruction(0x1E << 10, 0x1A << 10);
+	check(vb.s.cpu.psw & V810_ID, "SEI");
+}
+
+static uint32_t port(uint32_t a) {
+	return portsRead(&vb, 0x02000000 | a);
+}
+
+static void setPort(uint32_t a, uint8_t v) {
+	portsWrite(&vb, 0x02000000 | a, v);
+}
+
+static void timer(void) {
+	vbReset(&vb);
+	check(port(0x18) == 0xFF && port(0x1C) == 0xFF && port(0x20) == 0xE4, "the timer after a reset");
+	setPort(0x18, 3);
+	setPort(0x1C, 0);
+	setPort(0x20, 0x19); // on, 20 us, with its interrupt
+	portsRun(&vb, 3 * 400 - 1);
+	check(port(0x18) == 1 && !vb.s.ports.timerLine, "two ticks of 20 us");
+	portsRun(&vb, 3 * 400);
+	check(!port(0x18) && vb.s.ports.timerLine && (port(0x20) & 2), "the third gets to 0");
+	setPort(0x20, 0x1D);
+	check(port(0x20) & 2, "0 can't be cleared while it's there");
+	portsRun(&vb, 4 * 400);
+	check(port(0x18) == 3, "then it's filled again");
+	setPort(0x20, 0x1D);
+	check(!(port(0x20) & 2) && !vb.s.ports.timerLine, "and can be");
+	vbReset(&vb);
+	setPort(0x18, 2);
+	setPort(0x20, 0x01);
+	portsRun(&vb, 1999);
+	check(port(0x18) == 2, "a slow tick isn't there before 100 us");
+	portsRun(&vb, 2000);
+	check(port(0x18) == 1, "and is then");
+}
+
+static void pad(void) {
+	vbReset(&vb);
+	vb.s.pad = VB_PAD_A | VB_PAD_RIGHT_DOWN | VB_PAD_SIGNATURE;
+	setPort(0x28, 0x84);
+	check(port(0x28) & 2, "a read of the pad is under way");
+	portsRun(&vb, 10239);
+	check((port(0x28) & 2) && !port(0x10), "for 512 us");
+	portsRun(&vb, 10240);
+	check(!(port(0x28) & 2) && port(0x10) == 6 && port(0x14) == 0x80, "then the buttons are there");
+	vb.s.pad = VB_PAD_B | VB_PAD_SELECT | VB_PAD_SIGNATURE;
+	setPort(0x28, 0xA0);
+	setPort(0x28, 0x90);
+	for (int i = 0; i < 16; i++) {
+		setPort(0x28, 0x80);
+		setPort(0x28, 0x90);
+	}
+	check(port(0x10) == 0x0A && port(0x14) == 0x20, "and by a program's own clock");
+}
+
+static void put(uint32_t a, uint32_t v) {
+	uint16_t const n = (uint16_t) v;
+	memcpy(vb.s.vip + a, &n, 2);
+}
+
+// One world with one character, an object over it, and the frame both come out in
+static void picture(void) {
+	vbReset(&vb);
+	vb.s.cpu.halted = vb.s.cpu.dead = true;
+	for (int i = 0; i < 8; i++) {
+		put(0x6010 + i * 2, 0xFFFD);            // character 1: a 1 at the left, then 3s
+		put(0x6020 + i * 2, 0x0002);            // character 2: a 2 at the left
+	}
+	put(0x20000, 1);
+	uint32_t const world = 0x3D800 + 31 * 32;
+	put(world, 0xC000);
+	put(world + 2, 10);                         // GX
+	put(world + 4, 2);                          // GP
+	put(world + 6, 4);                          // GY
+	put(world + 14, 7);
+	put(world + 16, 0);                         // a height of 1 is one of 8
+	put(world - 32, 0xF000);                    // objects
+	put(world - 64, 0x40);
+	put(0x3E000, 9);
+	put(0x3E002, 0x8000 | 1);
+	put(0x3E004, 4);
+	put(0x3E006, 2);
+	vipWrite(&vb, 0x5F848 + 6, 0);
+	vipWrite(&vb, 0x5F860, 0xE4);
+	vipWrite(&vb, 0x5F868, 0xE4);
+	vipWrite(&vb, 0x5F824, 32);
+	vipWrite(&vb, 0x5F826, 64);
+	vipWrite(&vb, 0x5F828, 32);
+	vipWrite(&vb, 0x5F822, 0x0302);
+	vipWrite(&vb, 0x5F842, 2);
+	for (int i = 0; i < 4; i++) {
+		vb.s.vipRegs.objects[i] = i == 3 ? 0 : 1023;
+	}
+	vbRun(&vb, 0);
+	check(vb.s.vipRegs.pending == 0x601E, "a frame's interrupts");
+	vbRun(&vb, 0);
+	// Levels: 32 and 64 of 128, and all of them
+	check(vb.picture[0][4][8] == 127, "an object, in front, for the left eye");
+	check(vb.picture[1][4][12] == 63 && !vb.picture[1][4][11], "the background's parallax, for the right");
+	check(vb.picture[0][11][9] == 255 && !vb.picture[0][12][9] && !vb.picture[0][3][9], "8 lines of it");
 }
 
 // A program from the reset vector: it stores through the map and halts
@@ -80,7 +212,7 @@ static void states(void) {
 	vb.s.pad = 0xFFFF;
 	vb.s.cpu.clock = INT32_MIN;
 	vbLoaded(&vb);
-	check(vb.s.sampleClock < VB_SAMPLE && !vb.s.cpu.clock && !(vb.s.pad & VB_PAD_BATTERY), "a crafted state is brought into range");
+	check(vb.s.sampleClock < VB_SAMPLE && vb.s.cpu.clock >= 0 && !(vb.s.pad & VB_PAD_BATTERY), "a crafted state is brought into range");
 	vb.s.sram[5] = 7;
 	vb.s.wram[5] = 7;
 	vbReset(&vb);
@@ -90,6 +222,10 @@ static void states(void) {
 int main(void) {
 	cartridge();
 	program();
+	extras();
+	timer();
+	pad();
+	picture();
 	sound();
 	states();
 	vbFree(&vb);

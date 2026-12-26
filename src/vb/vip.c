@@ -1,0 +1,464 @@
+/* Copyright (c) 2026 Magnominus
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "vb/parts.h"
+
+// The VIP. A display frame is 20 ms, and is the emulator's frame too: at 0 the frame clock rises, at 3 to 8 ms
+// the left picture is shown and at 13 to 18 the right one. Drawing starts with a game frame, every FRMCYC + 1
+// display frames, and does 8 lines at a time into the frame buffer that isn't shown.
+
+enum {
+	INTPND = 0x00, INTENB = 0x02, INTCLR = 0x04, DPSTTS = 0x20, DPCTRL = 0x22, BRTA = 0x24, BRTC = 0x28, REST = 0x2A,
+	FRMCYC = 0x2E, CTA = 0x30, XPSTTS = 0x40, XPCTRL = 0x42, VER = 0x44, SPT0 = 0x48, SPT3 = 0x4E,
+	GPLT0 = 0x60, JPLT3 = 0x6E, BKCOL = 0x70,
+
+	SCANERR = 0x0001, LFBEND = 0x0002, RFBEND = 0x0004, GAMESTART = 0x0008, FRAMESTART = 0x0010,
+	SBHIT = 0x2000, XPEND = 0x4000, TIMEERR = 0x8000,
+	INTERRUPTS = 0xE01F, DISPLAY_INTERRUPTS = 0x801F, DRAWING_INTERRUPTS = 0xE000,
+
+	DP_RESET = 0x0001, DP_ON = 0x0002, DP_READY = 0x0040, DP_CLOCK = 0x0080, DP_SYNC = 0x0200, DP_LOCK = 0x0400,
+	DP_KEPT = 0x0702,
+	XP_RESET = 0x0001, XP_ON = 0x0002,
+
+	MS = VB_HZ / 1000,
+	BLOCKS = VB_HEIGHT / 8,
+	// Drawing nothing takes about 2.8 ms. What each kind of world adds isn't in any document: nothing yet
+	BLOCK_CLOCKS = 28 * MS / 10 / BLOCKS,
+	SBOUT_CLOCKS = 56 * MS / 1000,
+	// The servo picks where in the column table a picture starts: here, always the middle 96 entries
+	CTA_MIDDLE = 0xAF,
+
+	STAGES = 6,
+};
+
+static const int32_t stageTimes[STAGES] = { 0, 3 * MS, 8 * MS, 10 * MS, 13 * MS, 18 * MS };
+
+void vipReset(struct Vb* vb) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	memset(v, 0, sizeof *v);
+	v->blockAt = VB_NEVER;
+	v->cta = CTA_MIDDLE << 8 | CTA_MIDDLE;
+}
+
+static inline uint32_t framebuffer(unsigned eye, unsigned which) {
+	return eye << 16 | which << 15;
+}
+
+static inline int32_t extend(uint32_t v, unsigned bits) {
+	return (int32_t) (v << (32 - bits)) >> (32 - bits);
+}
+
+// Drawing, 8 lines at a time
+
+struct Lines {
+	uint8_t dots[8][VB_WIDTH];
+	int top; // the first one's place in the picture
+};
+
+// A character's dots in a line, left to right from the lowest bits
+static inline uint32_t character(const struct Vb* vb, uint32_t n, uint32_t line) {
+	return half(vb->s.vip + (n >> 9 << 15 | 0x6000 | (n & 511) << 4 | line << 1));
+}
+
+static inline void dot(uint8_t* to, uint32_t cell, const uint16_t* palettes, uint32_t line, int x) {
+	uint32_t const c = line >> 2 * (cell & 0x2000 ? 7 - x : x) & 3;
+	if (c) {
+		*to = palettes[cell >> 14] >> 2 * c & 3;
+	}
+}
+
+struct Background {
+	const uint8_t* maps;            // from 20000
+	uint32_t base, wide, high, across; // in maps; across is how many side by side before they repeat
+	uint32_t beyond;                // the cell past the edges, if bounded
+	bool bounded;
+};
+
+static inline uint32_t cellAt(const struct Background* b, int32_t x, int32_t y) {
+	if (b->bounded && ((uint32_t) x >= b->wide << 9 || (uint32_t) y >= b->high << 9)) {
+		return b->beyond;
+	}
+	uint32_t const mx = (uint32_t) x >> 9 & (b->wide - 1) & (b->across - 1), my = (uint32_t) y >> 9 & (b->high - 1);
+	uint32_t const map = b->base + my * b->across + mx;
+	return half(b->maps + (map << 13 | ((uint32_t) y >> 3 & 63) << 7 | ((uint32_t) x >> 3 & 63) << 1));
+}
+
+static inline uint32_t cellLine(const struct Vb* vb, uint32_t cell, int32_t y) {
+	return character(vb, cell & 0x7FF, cell & 0x1000 ? 7 - (y & 7) : y & 7);
+}
+
+static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, struct Lines* to) {
+	const uint8_t* const high = vb->s.vip + 0x20000;
+	const uint16_t* const palettes = vb->s.vipRegs.palettes;
+	uint32_t const head = half(w);
+	unsigned const kind = head >> 12 & 3;
+	int const gp = extend(half(w + 4), 10);
+	int const gx = extend(half(w + 2), 10) + (eye ? gp : -gp);
+	int const gy = (int16_t) half(w + 6);
+	int const mp = extend(half(w + 10), 15);
+	int const mx = extend(half(w + 8), 13) + (eye ? mp : -mp);
+	int const my = extend(half(w + 12), 13);
+	int const width = (kind == 2 ? (int) (half(w + 14) & 0x3FF) : extend(half(w + 14), 13)) + 1;
+	int height = (int16_t) half(w + 16) + 1;
+	height = kind != 2 && height < 8 ? 8 : height;
+	uint32_t const param = half(w + 18) << 1;
+
+	struct Background b = { .maps = high, .wide = 1u << (head >> 10 & 3), .high = 1u << (head >> 8 & 3), .bounded = head & 0x80 };
+	b.across = b.wide * b.high > 8 ? 8 / b.high : b.wide;
+	b.base = (head & 15) & ~(b.across * b.high - 1);
+	b.beyond = half(high + (half(w + 20) << 1));
+
+	int const left = gx < 0 ? 0 : gx, right = gx + width > VB_WIDTH ? VB_WIDTH : gx + width;
+	for (int i = 0; i < 8; i++) {
+		int const line = to->top + i - gy;
+		if (line < 0 || line >= height || left >= right) {
+			continue;
+		}
+		uint8_t* const out = to->dots[i];
+		if (kind == 2) {
+			const uint8_t* const p = high + ((param + (uint32_t) line * 16) & 0x1FFFE);
+			// The fields' places are OR'd in, so parameters that aren't aligned read others
+			uint32_t const at = (uint32_t) (p - high);
+			int const dp = (int16_t) half(high + (at | 2));
+			uint32_t const dx = (uint32_t) (int16_t) half(high + (at | 6)), dy = (uint32_t) (int16_t) half(high + (at | 8));
+			int const from = left - gx + (dp < 0 ? (eye ? 0 : -dp) : eye ? dp : 0);
+			uint32_t x = ((uint32_t) (int16_t) half(high + at) << 6) + dx * (uint32_t) from;
+			uint32_t y = ((uint32_t) (int16_t) half(high + (at | 4)) << 6) + dy * (uint32_t) from;
+			for (int column = left; column < right; column++, x += dx, y += dy) {
+				int32_t const sx = (int32_t) x >> 9, sy = (int32_t) y >> 9;
+				uint32_t const cell = cellAt(&b, sx, sy);
+				dot(out + column, cell, palettes, cellLine(vb, cell, sy), sx & 7);
+			}
+			continue;
+		}
+		int32_t x = mx + left - gx;
+		int32_t const y = my + line;
+		if (kind == 1) {
+			uint32_t const at = ((param + (uint32_t) line * 4) & 0x1FFFE) | (eye ? 2 : 0);
+			x += extend(half(high + at), 13);
+		}
+		for (int column = left; column < right;) {
+			uint32_t const cell = cellAt(&b, x, y);
+			uint32_t const dots = cellLine(vb, cell, y);
+			do {
+				dot(out + column, cell, palettes, dots, x & 7);
+				column++;
+				x++;
+			} while (column < right && (x & 7));
+		}
+	}
+}
+
+static void drawObjects(const struct Vb* vb, unsigned group, struct Lines* to) {
+	const struct VbVip* const v = &vb->s.vipRegs;
+	uint32_t const first = group ? (v->objects[group - 1] + 1u) & 1023 : 0;
+	for (uint32_t n = v->objects[group];; n = (n - 1) & 1023) {
+		const uint8_t* const o = vb->s.vip + 0x3E000 + n * 8;
+		// Lines from 225 on are above the picture: how far isn't known, and nothing shows until -7
+		int y = half(o + 4) & 0xFF;
+		y = y > VB_HEIGHT ? y - 256 : y;
+		uint32_t const eyes = half(o + 2);
+		if ((eyes & 0xC000) && y < to->top + 8 && y + 8 > to->top) {
+			uint32_t const cell = half(o + 6);
+			int const jp = extend(eyes, 10), jx = extend(half(o), 10);
+			for (unsigned eye = 0; eye < VB_EYES; eye++) {
+				if (!(eyes & 0x8000 >> eye)) {
+					continue;
+				}
+				int const x = jx + (eye ? jp : -jp);
+				for (int i = 0; i < 8; i++) {
+					int const line = to[eye].top + i - y;
+					if (line < 0 || line > 7) {
+						continue;
+					}
+					uint32_t const dots = cellLine(vb, cell, line);
+					for (int k = 0; k < 8; k++) {
+						if (x + k >= 0 && x + k < VB_WIDTH) {
+							dot(&to[eye].dots[i][x + k], cell, v->palettes + 4, dots, k);
+						}
+					}
+				}
+			}
+		}
+		if (n == first) {
+			return;
+		}
+	}
+}
+
+static void drawBlock(struct Vb* vb) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	struct Lines lines[VB_EYES];
+	for (unsigned eye = 0; eye < VB_EYES; eye++) {
+		memset(lines[eye].dots, v->backgroundNow, sizeof lines[eye].dots);
+		lines[eye].top = v->block * 8;
+	}
+	unsigned group = 3;
+	for (int n = 31; n >= 0; n--) {
+		const uint8_t* const w = vb->s.vip + 0x3D800 + n * 32;
+		uint32_t const head = half(w);
+		if (head & 0x40) {
+			break;
+		}
+		if (!(head & 0xC000)) {
+			continue;
+		}
+		if ((head >> 12 & 3) == 3) {
+			drawObjects(vb, group, lines);
+			group = (group - 1) & 3;
+			continue;
+		}
+		for (unsigned eye = 0; eye < VB_EYES; eye++) {
+			if (head & 0x8000 >> eye) {
+				drawWorld(vb, w, eye, &lines[eye]);
+			}
+		}
+	}
+	for (unsigned eye = 0; eye < VB_EYES; eye++) {
+		uint8_t* const out = vb->s.vip + framebuffer(eye, !v->shown) + v->block * 2;
+		for (int x = 0; x < VB_WIDTH; x++) {
+			uint16_t column = 0;
+			for (int i = 0; i < 8; i++) {
+				column |= (uint16_t) (lines[eye].dots[i][x] << 2 * i);
+			}
+			memcpy(out + x * 64, &column, 2);
+		}
+	}
+	// A new background colour is used after the first 8 lines
+	v->backgroundNow = v->background;
+}
+
+static void blockStart(struct VbVip* v, int32_t at) {
+	v->blockFrom = at;
+	v->blockAt = at + BLOCK_CLOCKS;
+	if (v->block == v->compare) {
+		v->pending |= SBHIT;
+	}
+}
+
+static void drawingStop(struct VbVip* v) {
+	v->drawing = false;
+	v->blockAt = VB_NEVER;
+}
+
+static void gameFrame(struct VbVip* v, int32_t at) {
+	v->pending |= GAMESTART;
+	if (v->drawing) {
+		v->overtime = true;
+		v->pending |= TIMEERR;
+		return;
+	}
+	if (v->drawn) {
+		v->shown ^= 1;
+		v->drawn = false;
+	}
+	if (v->xpen) {
+		v->drawing = true;
+		v->overtime = false;
+		v->block = 0;
+		blockStart(v, at);
+	}
+}
+
+// Showing a picture
+
+// A dot's light is how long the LED is on, times how often it's pulsed for the column. About 128 of the
+// brightness registers' units is as bright as an eye can see.
+static void show(struct Vb* vb, unsigned eye) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	unsigned const a = v->brightness[0], b = v->brightness[1], c = v->brightness[2];
+	unsigned const levels[4] = { 0, a, b, a + b + c };
+	const uint8_t* const in = vb->s.vip + framebuffer(eye, v->shown);
+	const uint8_t* const table = vb->s.vip + 0x3DC00 + eye * 0x200;
+	unsigned entry = v->cta >> 8 * eye & 0xFF;
+	uint8_t light[4] = { 0 };
+	for (int x = 0; x < VB_WIDTH; x++) {
+		if (!(x & 3)) {
+			unsigned const repeat = (half(table + entry * 2) >> 8) + 1;
+			for (int i = 1; i < 4; i++) {
+				unsigned const n = levels[i] * repeat;
+				light[i] = (uint8_t) ((n > 128 ? 128 : n) * 255 / 128);
+			}
+			entry = v->dpctrl & DP_LOCK ? entry : (entry - 1) & 0xFF;
+		}
+		for (int y = 0; y < VB_HEIGHT; y += 8) {
+			uint32_t const column = half(in + x * 64 + y / 4);
+			for (int i = 0; i < 8; i++) {
+				vb->picture[eye][y + i][x] = light[column >> 2 * i & 3];
+			}
+		}
+	}
+}
+
+static void displayStage(struct Vb* vb, unsigned stage) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	bool const on = (v->dpctrl & (DP_ON | DP_SYNC)) == (DP_ON | DP_SYNC);
+	unsigned const eye = stage >= 4;
+	switch (stage) {
+	case 0:
+		v->pending |= FRAMESTART;
+		if (v->frameCount) {
+			v->frameCount--;
+		} else {
+			v->frameCount = v->frameCycle;
+			gameFrame(v, 0);
+		}
+		break;
+	case 1:
+	case 4:
+		if (on) {
+			v->busy = (uint8_t) (1 << (eye + 2 * v->shown));
+			show(vb, eye);
+		} else {
+			memset(vb->picture[eye], 0, sizeof vb->picture[eye]);
+		}
+		break;
+	case 2:
+	case 5:
+		if (v->busy) {
+			v->busy = 0;
+			v->pending |= eye ? RFBEND : LFBEND;
+		}
+		break;
+	}
+}
+
+void vipRun(struct Vb* vb, int32_t now) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	for (;;) {
+		int32_t const stage = v->stage < STAGES ? stageTimes[v->stage] : VB_NEVER;
+		if (v->blockAt <= now && v->blockAt <= stage) {
+			drawBlock(vb);
+			if (++v->block < BLOCKS) {
+				blockStart(v, v->blockAt);
+			} else {
+				v->block = BLOCKS - 1;
+				v->drawn = true;
+				v->overtime = false;
+				drawingStop(v);
+				v->pending |= XPEND;
+			}
+		} else if (stage <= now) {
+			displayStage(vb, v->stage++);
+		} else {
+			return;
+		}
+	}
+}
+
+int32_t vipNext(const struct Vb* vb) {
+	const struct VbVip* const v = &vb->s.vipRegs;
+	int32_t const stage = v->stage < STAGES ? stageTimes[v->stage] : VB_NEVER;
+	return v->blockAt < stage ? v->blockAt : stage;
+}
+
+void vipFrame(struct Vb* vb) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	v->stage = 0;
+	v->blockFrom -= v->drawing ? VB_FRAME : 0;
+	lessFrame(&v->blockAt);
+}
+
+uint32_t vipRead(struct Vb* vb, uint32_t a) {
+	const struct VbVip* const v = &vb->s.vipRegs;
+	a &= 0x7FFFF;
+	if (a < 0x5E000 || a > 0x5FFFF) {
+		return 0;
+	}
+	a -= 0x5F800;
+	switch (a) {
+	case INTPND: return v->pending;
+	case INTENB: return v->enabled;
+	case DPSTTS:
+		return v->dpctrl | DP_READY | (v->stage >= 1 && v->stage < 4 ? DP_CLOCK : 0) | (uint32_t) v->busy << 2;
+	case BRTA: case BRTA + 2: case BRTC: return v->brightness[(a - BRTA) / 2];
+	case REST: return v->rest;
+	case FRMCYC: return v->frameCycle;
+	case CTA: return v->cta;
+	case XPSTTS: {
+		bool const out = v->drawing && vb->s.cpu.clock - v->blockFrom < SBOUT_CLOCKS;
+		return (out ? 0x8000 : 0) | (uint32_t) v->block << 8 | (v->overtime ? 0x10 : 0) |
+			(v->drawing ? v->shown ? 4 : 8 : 0) | (v->xpen ? XP_ON : 0);
+	}
+	case VER: return 2;
+	case BKCOL: return v->background;
+	default:
+		return a >= SPT0 && a <= SPT3 ? v->objects[(a - SPT0) / 2] :
+			a >= GPLT0 && a <= JPLT3 ? v->palettes[(a - GPLT0) / 2] : 0;
+	}
+}
+
+void vipWrite(struct Vb* vb, uint32_t a, uint16_t n) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	a &= 0x7FFFF;
+	if (a < 0x5F800 || a > 0x5FFFF) {
+		return;
+	}
+	a -= 0x5F800;
+	switch (a) {
+	case INTENB: v->enabled = n & INTERRUPTS; break;
+	case INTCLR: v->pending &= ~n; break;
+	case DPCTRL:
+		v->dpctrl = n & DP_KEPT;
+		if ((n & (DP_ON | DP_SYNC)) != (DP_ON | DP_SYNC)) {
+			v->busy = 0;
+		}
+		if (n & DP_RESET) {
+			v->busy = 0;
+			v->pending &= ~DISPLAY_INTERRUPTS;
+			v->enabled &= ~DISPLAY_INTERRUPTS;
+		}
+		break;
+	case BRTA: case BRTA + 2: case BRTC: v->brightness[(a - BRTA) / 2] = n & 0xFF; break;
+	case REST: v->rest = n & 0xFF; break;
+	case FRMCYC: v->frameCycle = n & 15; break;
+	case XPCTRL:
+		v->xpen = (n & XP_ON) && !(n & XP_RESET);
+		v->compare = n >> 8 & 31;
+		if (n & XP_RESET) {
+			drawingStop(v);
+			v->overtime = false;
+			v->pending &= ~DRAWING_INTERRUPTS;
+			v->enabled &= ~DRAWING_INTERRUPTS;
+		}
+		break;
+	case BKCOL: v->background = n & 3; break;
+	default:
+		if (a >= SPT0 && a <= SPT3) {
+			v->objects[(a - SPT0) / 2] = n & 1023;
+		} else if (a >= GPLT0 && a <= JPLT3) {
+			v->palettes[(a - GPLT0) / 2] = n & 0xFC;
+		}
+		break;
+	}
+	vbLines(vb);
+}
+
+void vipLoaded(struct Vb* vb) {
+	struct VbVip* const v = &vb->s.vipRegs;
+	boolLoaded(&v->drawing);
+	boolLoaded(&v->drawn);
+	boolLoaded(&v->xpen);
+	boolLoaded(&v->overtime);
+	timeLoaded(&v->blockAt, BLOCK_CLOCKS);
+	if (!v->drawing || v->blockAt == VB_NEVER) {
+		drawingStop(v);
+	}
+	if (v->blockFrom < -VB_FRAME || v->blockFrom > VB_FRAME) {
+		v->blockFrom = 0;
+	}
+	v->stage = v->stage > STAGES ? STAGES : v->stage;
+	v->block %= BLOCKS;
+	v->shown &= 1;
+	v->backgroundNow &= 3;
+	v->background &= 3;
+	v->frameCycle &= 15;
+	v->frameCount &= 15;
+	for (int i = 0; i < 4; i++) {
+		v->objects[i] &= 1023;
+	}
+	for (int i = 0; i < 3; i++) {
+		v->brightness[i] &= 0xFF;
+	}
+	memset(v->unused, 0, sizeof v->unused);
+}
