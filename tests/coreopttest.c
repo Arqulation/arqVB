@@ -100,8 +100,6 @@ static void look(const char* view, const char* glasses, const char* colour, unsi
 	memset(vb.picture[1], 0x80, sizeof vb.picture[1]);
 	showPicture();
 	check(shownWidth == width && shownHeight == VB_HEIGHT, view, shownWidth, width);
-	first |= 0xFF000000;
-	last |= 0xFF000000;
 	check(shown[0] == first, view, shown[0], first);
 	check(shown[shownWidth * shownHeight - 1] == last, glasses, shown[shownWidth * shownHeight - 1], last);
 	struct retro_system_av_info info;

@@ -228,8 +228,7 @@ static uint32_t colours[VB_EYES][256]; // of each brightness
 static void setColours(int eye, uint32_t full) {
 	for (uint32_t i = 0; i < 256; i++) {
 		uint32_t const r = (full >> 16) * i / 255, g = (full >> 8 & 0xFF) * i / 255, b = (full & 0xFF) * i / 255;
-		// Solid: the app's texture has transparency, and would show nothing of a picture with none of this
-		colours[eye][i] = UINT32_C(0xFF000000) | r << 16 | g << 8 | b;
+		colours[eye][i] = r << 16 | g << 8 | b;
 	}
 }
 
