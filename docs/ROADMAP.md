@@ -40,6 +40,11 @@ Each is a guess in the code, to be measured on a console or worked out from what
   2 clocks more than here (the result 2.8% off) and its writes a little more (0.8%). The first test had them off. Nothing
   says when the VIP holds the processor up, so it isn't done.
 - **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
+- **The cycle test.** Its figures are the documented clocks for the instructions with one, LDSR's 8 among them (the
+  scroll's: NEC's tables leave out LDSR and STSR). Its "CMP (Immediate)" shows 0 because it builds the instruction
+  wrongly, as FFF4, which is an OUT.W: not a fault here.
+- **BR after an instruction that sets flags.** It doesn't wait for them here, nor does the branch that's never taken.
+  The cycle test only gives the documented clocks that way.
 - **When the frame buffers swap.** As a drawing starts, which is what two golf games need; no document says it. Which one
   is shown first after a reset isn't known: 0 here.
 - **The start of a sound with an envelope.** The scroll's author heard 5 to 10 ms of silence first, without knowing
