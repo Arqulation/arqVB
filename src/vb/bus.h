@@ -9,10 +9,12 @@
 // The clocks of the processor's 16-bit bus, which one thing at a time has: a refresh, a store from the buffer
 // of two, a load, or a word of program fetched ahead when the cache is off, in that order when they want it
 // together. NEC's manuals have no figures for a bus with waits, so these come from a console, measured by
-// enthusi in 2021 (virtual-boy.com, "mem.vb"): tests/vbtiming.c has the loops and the figures.
+// enthusi in 2021 (virtual-boy.com, "mem.vb"): tests/vbtiming.c has the loops and the figures. BUS_LOADED comes
+// from the difference left with another test, Guy Perfect's "speedy" of 2013.
 enum {
 	BUS_REFRESH = 320, BUS_REFRESH_CLOCKS = 8,
 	BUS_AFTER_LOAD = 1,     // from the bus's end to the next instruction, unless it's a load after a load
+	BUS_LOADED = 1,         // more to use what the instruction before has loaded, but as what's to be stored
 	BUS_STORE_WAIT = 2,     // from the store to when it may have the bus
 	BUS_QUEUE = 6,          // bytes of program fetched ahead
 	BUS_JUMP = 5,           // a branch taken, or a jump
@@ -23,8 +25,8 @@ enum {
 static inline int32_t busClocks(const struct Vb* vb, uint32_t a, bool write) {
 	switch (a >> 24 & 7) {
 	case 0: return write ? 4 : 8;
-	case 4: return 5 - (vb->s.ports.wcr >> 1 & 1);
-	case 7: return 5 - (vb->s.ports.wcr & 1);
+	case 4: return 4 - (vb->s.ports.wcr >> 1 & 1);
+	case 7: return 4 - (vb->s.ports.wcr & 1);
 	default: return 3;
 	}
 }
@@ -139,6 +141,18 @@ static inline void busBegin(struct Vb* vb, struct V810* c, uint32_t op) {
 	// What sets the flags: the arithmetic, logic and shifts, and the last kind's floating point
 	static const uint64_t flags = UINT64_C(0x4400720000BAFFBE);
 	struct VbBus* const b = &vb->s.bus;
+	// The opcodes that read their first register, and their second
+	static const uint64_t first = UINT64_C(0xFFBBF3000000FFFF), second = UINT64_C(0x4400000010BA7FBE);
+	if (b->loaded) {
+		unsigned const n = op >> 10 & 63;
+		if ((first >> n & 1 && (op & 31) == b->loaded) || (second >> n & 1 && (op >> 5 & 31) == b->loaded)) {
+			c->clock += BUS_LOADED;
+		}
+		b->loaded = 0;
+	}
+	if ((op >> 10 & 63) >= 0x30 && (op >> 10 & 3) != 2 && !(op >> 10 & 4)) {
+		b->loaded = op >> 5 & 31;
+	}
 	b->before = b->op;
 	b->op = (uint8_t) (op >> 10);
 	if (b->op >= 0x20 && b->op < 0x28 && (flags >> b->before & 1)) {
@@ -177,6 +191,7 @@ static inline void busLoaded(struct VbBus* b) {
 	b->queue = b->queue > BUS_QUEUE ? BUS_QUEUE : b->queue & ~1;
 	b->arriving = b->arriving > b->queue ? b->queue : b->arriving;
 	b->op &= 63;
+	b->loaded &= 31;
 	b->before &= 63;
 }
 

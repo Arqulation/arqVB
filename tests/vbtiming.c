@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Clocks a loop takes here, next to what a console was measured to take. The loops and figures are those of
-// a test by enthusi (virtual-boy.com, September 2021): 65536 times round, ROM at 1 wait, displays off.
+// a test by enthusi (virtual-boy.com, September 2021): 65536 times round, displays off, and ROM on its slower setting:
+// the test means to set the faster one, but writes 0.
 
 #include "vb/vb.h"
 
@@ -60,7 +61,7 @@ static double clocks(const char* body, int size, uint32_t area, bool cached) {
 	if (!vbLoad(&vb, rom, sizeof rom, &why)) {
 		return 0;
 	}
-	vb.s.ports.wcr = 3;
+	vb.s.ports.wcr = 0;
 	vb.s.cpu.psw = 0x1000; // interrupts off
 	vb.s.cpu.pc = 0x07000000 + FROM;
 	vb.s.cpu.r[10] = area;

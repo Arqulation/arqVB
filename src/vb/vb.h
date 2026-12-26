@@ -87,7 +87,7 @@ struct VbBus {
 	uint8_t queue;         // bytes of program fetched and not yet run
 	uint8_t arriving;      // those of them that come at readyAt
 	uint8_t op, before;    // this instruction's opcode and the last one's
-	uint8_t unused[1];
+	uint8_t loaded;        // the register the last instruction loaded, or 0
 };
 
 struct VbChannel {
