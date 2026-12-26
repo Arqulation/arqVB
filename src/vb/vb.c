@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
-#include "vb/parts.h"
+#include "vb/bus.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -33,14 +33,6 @@ static inline uint8_t* at(struct Vb* vb, uint32_t a, bool write) {
 	case 7: return write ? NULL : vb->rom + (a & (vb->romSize - 1));
 	default: return NULL;
 	}
-}
-
-// The clocks an access of a halfword waits. The cartridge's ROM and expansion port have 2, or 1 when the wait
-// controller says so. The VIP's reads were measured at 5 more than the RAM's; the RAM's own aren't known, and
-// taken as none (docs/ROADMAP.md).
-static inline int32_t waits(const struct Vb* vb, uint32_t a) {
-	unsigned const area = a >> 24 & 7;
-	return area == 7 ? 2 - (vb->s.ports.wcr & 1) : area == 4 ? 2 - (vb->s.ports.wcr >> 1 & 1) : 0;
 }
 
 // Ports are bytes four apart, and the VIP's registers are halfwords
@@ -93,13 +85,13 @@ static inline void store(struct Vb* vb, uint32_t a, uint32_t v, unsigned size) {
 	}
 }
 
-static inline uint32_t loadWaits(struct Vb* vb, struct V810* c, uint32_t a, unsigned size) {
-	c->clock += ((a >> 24 & 7) ? waits(vb, a) : 5) << (size == 4);
+static inline uint32_t loadClocks(struct Vb* vb, struct V810* c, uint32_t a, unsigned size) {
+	busLoad(vb, c, a, size);
 	return load(vb, a, size);
 }
 
-static inline void storeWaits(struct Vb* vb, struct V810* c, uint32_t a, uint32_t v, unsigned size) {
-	c->clock += waits(vb, a) << (size == 4);
+static inline void storeClocks(struct Vb* vb, struct V810* c, uint32_t a, uint32_t v, unsigned size) {
+	busStore(vb, c, a, size);
 	store(vb, a, v, size);
 }
 
@@ -150,25 +142,27 @@ static inline bool more(struct V810* c, uint32_t op, uint32_t low) {
 	return true;
 }
 
-// Ports and memory are one space here. A word of program is two halfwords, each a bus cycle of 2 clocks and
-// its waits.
+// Ports and memory are one space here
 #define V810_NAME(x) cpu##x
 #define V810_BUS struct Vb
-#define V810_BUS16
+#define V810_OWN_BUS
+#define V810_BEGIN busBegin
+#define V810_UNCACHED busProgram
+#define V810_JUMP_CLOCKS busJump
 #define V810_FETCH(m, c, a) load(m, a, 2)
-#define V810_LD8(m, c, a) loadWaits(m, c, a, 1)
-#define V810_LD16(m, c, a) loadWaits(m, c, a, 2)
-#define V810_LD32(m, c, a) loadWaits(m, c, a, 4)
-#define V810_ST8(m, c, a, v) storeWaits(m, c, a, v, 1)
-#define V810_ST16(m, c, a, v) storeWaits(m, c, a, v, 2)
-#define V810_ST32(m, c, a, v) storeWaits(m, c, a, v, 4)
+#define V810_LD8(m, c, a) loadClocks(m, c, a, 1)
+#define V810_LD16(m, c, a) loadClocks(m, c, a, 2)
+#define V810_LD32(m, c, a) loadClocks(m, c, a, 4)
+#define V810_ST8(m, c, a, v) storeClocks(m, c, a, v, 1)
+#define V810_ST16(m, c, a, v) storeClocks(m, c, a, v, 2)
+#define V810_ST32(m, c, a, v) storeClocks(m, c, a, v, 4)
 #define V810_IN8 V810_LD8
 #define V810_IN16 V810_LD16
 #define V810_IN32 V810_LD32
 #define V810_OUT8 V810_ST8
 #define V810_OUT16 V810_ST16
 #define V810_OUT32 V810_ST32
-#define V810_MISS(m, c, a) (4 + 2 * waits(m, a))
+#define V810_MISS busMiss
 #define V810_MORE(m, c, op, low) more(c, op, low)
 #include "v810.inc"
 
@@ -215,6 +209,8 @@ void vbReset(struct Vb* vb) {
 	struct VbState* const s = &vb->s;
 	cpuReset(&s->cpu);
 	s->cpu.clock = 0;
+	memset(&s->bus, 0, sizeof s->bus);
+	s->bus.refresh = BUS_REFRESH;
 	portsReset(vb);
 	vipReset(vb);
 	s->sampleClock = 0;
@@ -249,7 +245,9 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 	// What the last instruction ran past, so that every time left is after now
 	portsRun(vb, c->clock);
 	vipRun(vb, c->clock);
+	busTo(vb, c->clock, false);
 	c->clock -= VB_FRAME;
+	busFrame(&s->bus);
 	portsFrame(vb);
 	vipFrame(vb);
 	vbLines(vb);
@@ -259,9 +257,14 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 	memset(vb->sound, 0, vb->samples * sizeof *vb->sound);
 }
 
+void vbStep(struct Vb* vb) {
+	cpuStep(vb, &vb->s.cpu);
+}
+
 void vbLoaded(struct Vb* vb) {
 	struct VbState* const s = &vb->s;
 	cpuLoaded(&s->cpu);
+	busLoaded(&s->bus);
 	if (s->cpu.clock < 0 || s->cpu.clock >= VB_FRAME) {
 		s->cpu.clock = 0;
 	}

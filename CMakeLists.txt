@@ -45,6 +45,8 @@ endif()
 # The machine's tests, and a frontend that checks the core's states replay exactly
 add_executable(vbtest tests/vbtest.c)
 target_link_libraries(vbtest arq_vb)
+add_executable(vbtiming tests/vbtiming.c)
+target_link_libraries(vbtiming arq_vb m)
 # Runs a game with nothing around it and tells where it is
 add_executable(vbrun tests/vbrun.c)
 target_link_libraries(vbrun arq_vb)

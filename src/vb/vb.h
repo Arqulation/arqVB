@@ -73,8 +73,26 @@ struct VbVip {
 };
 
 // All that a save state holds, as it stands
+// The processor's bus: what's on its way, in clocks of the processor's
+struct VbBus {
+	int32_t free;          // when the bus is next free
+	int32_t refresh;       // when a refresh is next due
+	int32_t stored[2];     // when each store in the buffer may go, the oldest first
+	int32_t storeEnd;      // when the last store to go is done
+	int32_t readyAt;       // when the last word of program fetched is there
+	int32_t spaceAt;       // when there came to be room for another
+	uint32_t next;         // the halfword of program that would come next
+	uint8_t storeClocks[2];
+	uint8_t stores;
+	uint8_t queue;         // bytes of program fetched and not yet run
+	uint8_t arriving;      // those of them that come at readyAt
+	uint8_t op, before;    // this instruction's opcode and the last one's
+	uint8_t unused[1];
+};
+
 struct VbState {
 	struct V810 cpu;                // its clock counts from the start of the frame
+	struct VbBus bus;
 	struct VbPorts ports;
 	struct VbVip vipRegs;
 	uint32_t sampleClock;           // clocks since the last sample of sound
@@ -105,3 +123,5 @@ void vbRun(struct Vb*, uint16_t pad);
 uint8_t vbPeek(const struct Vb*, uint32_t address);
 // After a state is put in s: brings what a crafted one could have wrong into range.
 void vbLoaded(struct Vb*);
+// One instruction and nothing else of the machine, for measuring its clocks
+void vbStep(struct Vb*);
