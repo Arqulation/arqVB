@@ -80,7 +80,8 @@ Done when every game of the library starts and the test programs pass.
 
 Ways of showing the two pictures, colours, the second D-pad and the options menu: done, and `coreopttest` checks them.
 There's no way of showing the eyes in turn: it flickers on a screen, and which eye a frame is for would have to be kept in
-states. Left: the app, built and tried.
+states. The app builds for x86 and AArch64 and was tried on
+x86 without a screen: games, menus and options. Left: the app and its controls on a real device.
 
 ## 4. States and achievements
 
