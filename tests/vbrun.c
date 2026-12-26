@@ -8,6 +8,39 @@
 
 // vbrun <game.vb> [frames]: runs it and prints where the processor is and what the VIP is set to
 
+#ifdef VB_TRACE
+// Clocks by 64 bytes of program, over the last frames, and the last instruction's place
+static bool counting;
+static uint64_t clocks[VB_ROM_MOST / 64], instructions;
+static uint32_t lastPc;
+static int32_t lastClock;
+
+void vbTrace(struct Vb* vb) {
+	int32_t const now = vb->s.cpu.clock;
+	if (counting && now > lastClock) {
+		clocks[(lastPc & (VB_ROM_MOST - 1)) / 64] += (uint32_t) (now - lastClock);
+		instructions++;
+	}
+	lastPc = vb->s.cpu.pc;
+	lastClock = now;
+}
+
+static void tell(int frames) {
+	printf("%llu instructions a frame; clocks a frame by place:", (unsigned long long) (instructions / (unsigned) frames));
+	for (int n = 0; n < 24; n++) {
+		size_t most = 0;
+		for (size_t i = 0; i < sizeof clocks / sizeof *clocks; i++) {
+			most = clocks[i] > clocks[most] ? i : most;
+		}
+		if (clocks[most]) {
+			printf(" %X:%llu", 0x7000000 + (unsigned) most * 64, (unsigned long long) (clocks[most] / (unsigned) frames));
+		}
+		clocks[most] = 0;
+	}
+	printf("\n");
+}
+#endif
+
 int main(int argc, char** argv) {
 	static struct Vb vb;
 	static uint8_t rom[VB_ROM_MOST];
@@ -25,6 +58,9 @@ int main(int argc, char** argv) {
 	}
 	int const frames = argc > 2 ? atoi(argv[2]) : 600;
 	for (int i = 0; i < frames; i++) {
+#ifdef VB_TRACE
+		counting = i >= frames / 2;
+#endif
 		vbRun(&vb, 0);
 		if (i < frames - 3) {
 			continue;
@@ -45,6 +81,16 @@ int main(int argc, char** argv) {
 			v->pending, v->enabled, v->dpctrl, v->xpen, v->brightness[0], v->brightness[1], v->brightness[2], v->frameCycle,
 			v->shown, vb.s.ports.tcr, vb.s.ports.scr);
 	}
+#ifdef VB_TRACE
+	tell(frames - frames / 2);
+#endif
+	unsigned used[3] = { 0 };
+	for (unsigned k = 0; k < 0x8000; k++) {
+		used[0] += vbPeek(&vb, 0x78000 + k) != 0;
+		used[1] += vb.s.vip[0x20000 + k] != 0;
+		used[2] += vb.s.vip[k & 0x5FFF] != 0;
+	}
+	printf("chcw %X; bytes set: characters %u, first 4 maps %u, frame buffer %u\n", vb.s.cpu.chcw, used[0], used[1], used[2]);
 	const struct VbPorts* const t = &vb.s.ports;
 	printf("timer %04X of %04X zero %d line %d tick %d\npalettes", t->counter, t->reload, t->zero, t->timerLine, t->tick);
 	for (int k = 0; k < 8; k++) {

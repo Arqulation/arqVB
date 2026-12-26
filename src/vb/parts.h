@@ -39,6 +39,10 @@ int32_t vipNext(const struct Vb*);
 void vipFrame(struct Vb*);
 void vipLoaded(struct Vb*);
 
+#ifdef VB_TRACE
+void VB_TRACE(struct Vb*); // before each instruction
+#endif
+
 static inline void lessFrame(int32_t* time) {
 	*time -= *time == VB_NEVER ? 0 : VB_FRAME;
 }

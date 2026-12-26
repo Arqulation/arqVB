@@ -239,6 +239,9 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 				c->clock = vb->limit; // nothing happens before then
 				break;
 			}
+#ifdef VB_TRACE
+			VB_TRACE(vb);
+#endif
 			cpuStep(vb, c);
 		}
 	}

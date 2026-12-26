@@ -48,6 +48,11 @@ target_link_libraries(vbtest arq_vb)
 # Runs a game with nothing around it and tells where it is
 add_executable(vbrun tests/vbrun.c)
 target_link_libraries(vbrun arq_vb)
+# The same, built to count where a game's instructions and clocks go
+add_executable(vbtrace tests/vbrun.c src/vb/vb.c src/vb/ports.c src/vb/vip.c)
+target_include_directories(vbtrace PRIVATE src)
+target_link_libraries(vbtrace arqulators-v810 m)
+target_compile_definitions(vbtrace PRIVATE VB_TRACE=vbTrace)
 add_executable(coretest tests/coretest.c)
 target_include_directories(coretest PRIVATE arqulators/libretro)
 target_link_libraries(coretest ZLIB::ZLIB dl)
