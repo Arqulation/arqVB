@@ -14,7 +14,8 @@ three are versions of one demo. It turns a 10 ms timer on, clears about 12 KB of
 where its interrupts go: by the bus's clocks here the first one comes too early, and nothing acknowledges it. A
 console may well stop there too; nobody has said. Of the other two,
 one waits for a second console on the link cable, and the other, by the same author, probably does too. Two golf games
-that get very dim after a few presses are being looked at. (The core's tester, `coretest`, presses Start, A and Right by
+that stopped at a dim logo wait for frame buffer 0 to be shown with drawing off, which settled when the buffers swap: as a
+drawing starts. With that, only the three versions of the one demo show nothing at all. (The core's tester, `coretest`, presses Start, A and Right by
 itself, so its pictures are never of a game left alone; `vbrun` presses only what it's told.)
 
 ## Sources
@@ -39,7 +40,8 @@ Each is a guess in the code, to be measured on a console or worked out from what
   2 clocks more than here (the result 2.8% off) and its writes a little more (0.8%). The first test had them off. Nothing
   says when the VIP holds the processor up, so it isn't done.
 - **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
-- **When the frame buffers swap.** At a game frame, if drawing was done since the last one.
+- **When the frame buffers swap.** As a drawing starts, which is what two golf games need; no document says it. Which one
+  is shown first after a reset isn't known: 0 here.
 - **The start of a sound with an envelope.** The scroll's author heard 5 to 10 ms of silence first, without knowing
   why. Not done here.
 - **CTA**, which the mirrors' servo sets: always the middle of the table here.
