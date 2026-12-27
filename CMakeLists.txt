@@ -77,6 +77,8 @@ endif()
 # The machine's tests, and a frontend that checks the core's states replay exactly
 add_executable(vbtest tests/vbtest.c)
 target_link_libraries(vbtest arq_vb)
+add_executable(jitlock tests/jitlock.c)
+target_link_libraries(jitlock arq_vb)
 add_executable(coreopttest tests/coreopttest.c)
 target_include_directories(coreopttest PRIVATE libretro)
 target_compile_definitions(coreopttest PRIVATE ARQ_VB_VERSION="${ARQ_VB_VERSION}")

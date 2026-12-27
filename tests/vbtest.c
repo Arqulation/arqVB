@@ -354,6 +354,12 @@ int main(void) {
 	channels();
 	states();
 	vbFree(&vb);
+	static uint8_t const another[VB_ROM_LEAST];
+	const char* why = NULL;
+	check(vbLoad(&vb, another, sizeof another, &why), "another cartridge loads after one was taken out");
+	vbRun(&vb, 0);
+	vbFree(&vb);
+	vbFree(&vb);
 	printf(failed ? "%u failed\n" : "all passed\n", failed);
 	return failed != 0;
 }
