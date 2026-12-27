@@ -140,21 +140,21 @@ and the whole machine compared after each of 1,500 frames, 122 of 122 were the s
 character at once with SSE2 or NEON: the same pictures in 15,000 scenes made at random, and the same everything in 122 of
 122. On the RK3566, again the average with the slowest second in brackets:
 
-| Game | Neither | Recompiler | Whole characters too |
-|---|---|---|---|
-| A maze shooter, Japanese | 119 (93) | 139 (117) | 209 (134) |
-| The same, American | 120 (93) | 140 (105) | 204 (116) |
-| A platformer | 136 (77) | 168 (127) | 209 (171) |
-| Bowling | 179 (95) | 213 (134) | 274 (153) |
-| Squash | 178 (138) | 137 (123) | 165 (147) |
-| A fixed shooter | 141 (81) | 257 (199) | 351 (212) |
-| Golf | 133 (84) | 169 (107) | 177 (124) |
-| An unreleased ball game | 261 (182) | 266 (192) | 331 (233) |
+| Game | Neither | Recompiler | Whole characters too | Every waiting loop too |
+|---|---|---|---|---|
+| A maze shooter, Japanese | 119 (93) | 139 (117) | 209 (134) | 226 (137) |
+| The same, American | 120 (93) | 140 (105) | 204 (116) | 223 (118) |
+| A platformer | 136 (77) | 168 (127) | 209 (171) | 231 (173) |
+| Bowling | 179 (95) | 213 (134) | 274 (153) | 287 (173) |
+| Squash | 178 (138) | 137 (123) | 165 (147) | 281 (215) |
+| A fixed shooter | 141 (81) | 257 (199) | 351 (212) | 354 (210) |
+| Golf | 133 (84) | 169 (107) | 177 (124) | 179 (128) |
+| An unreleased ball game | 261 (182) | 266 (192) | 331 (233) | 338 (244) |
 
 The squash game was slower with the recompiler because its waiting loop was never passed over: a loop in ROM can end several
 blocks, and only the last one compiled was made to look for it. Since that was put right, and loops that turn out to do
-something are compiled again without the look, it's twice as fast on x86, and the others gain up to 15%. The table is from before;
-the RK3566 is still to be measured again. `jitlock` compares the recompiler with the instructions alone, frame by
+something are compiled again without the look, it's twice as fast on x86, and the others gain up to 15%: the table's last
+column. The bus and VIP changes made after that cost up to about 7% on another handheld. `jitlock` compares the recompiler with the instructions alone, frame by
 frame: 122 of 122 the same on x86, and eight of eight on AArch64 and ARMv7.
 
 ## The GPU renderer
@@ -166,7 +166,8 @@ console's dots and lines; the rest looks the same. Dots a program put in the pic
 
 At 1x every dot is the same as the machine's: `gputest` checks that, on 122 of 122 games and test programs with Vulkan (1,200
 frames, one in 7 looked at) and in 9,000 scenes made at random, a third of them changing while they're drawn, half with
-OpenGL. It costs more than the software picture, not less.
+OpenGL. It costs more than the software picture, not less: on the RK3566, three games run at 166 to 305 frames a second with OpenGL at
+1x and 2x, and at about 70 at 4x.
 
 ## The link port
 
