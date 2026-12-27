@@ -174,10 +174,10 @@ Link Mode (`libretro/link.c`, on Arqulators' cable and second console) has two c
 transfer starts and is there 1,400 clocks later; the console that waits for the clock answers with its own, and both have
 the other's when the last bit is through, at 3,200 clocks. The two control lines take 1,400 clocks as well, where the
 wire takes next to none. `linktest` swaps 1,240 bytes each way between two consoles, on x86, AArch64 and ARMv7, the same
-every time. Two homebrew programs for two players find each other and swap 170 to 300 bytes in 60 seconds, nearly
+every time. Two programs for two players find each other and swap 170 to 300 bytes in 60 seconds, nearly
 all of them answered, when the players press at different times; pressed at the same instant both start as the one with the clock, and
-neither hears the other. No commercial game was seen to use the port for two. With Link Mode on, 106 of 106 programs of the library replay
-their states exactly. On a Snapdragon 8-class handheld two consoles run at 190 to 200 frames a second. States hold both consoles, and two copies of the app play it over netplay on one machine. Turning it on needs
+neither hears the other. Only the 11 programs that were dark at one moment were watched for this, so others may use the port too. With Link Mode on, 106 of 106 programs of the library replay
+their states exactly. On a fast handheld (not the RK3566) two consoles run at 190 to 200 frames a second. States hold both consoles, and two copies of the app play it over netplay on one machine. Turning it on needs
 a new start or a reset. The second console's battery RAM isn't kept in a file. One console on each device isn't
 done: an answer is due within 160 us, which no network makes.
 
