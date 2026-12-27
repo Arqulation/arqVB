@@ -137,7 +137,11 @@ character at once with SSE2 or NEON: the same pictures in 15,000 scenes made at 
 | Golf | 133 (84) | 169 (107) | 177 (124) |
 | An unreleased ball game | 261 (182) | 266 (192) | 331 (233) |
 
-The squash game is slower with the recompiler, and it isn't known why yet.
+The squash game was slower with the recompiler because its waiting loop was never passed over: a loop in ROM can end several
+blocks, and only the last one compiled was made to look for it. Since that was put right, and loops that turn out to do
+something are compiled again without the look, it's twice as fast on x86, and the others gain up to 15%. The table is from before;
+the RK3566 is still to be measured again. `jitlock` compares the recompiler with the instructions alone, frame by
+frame: 122 of 122 the same on x86, and eight of eight on AArch64 and ARMv7.
 
 ## The GPU renderer
 
