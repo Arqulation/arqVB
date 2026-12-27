@@ -95,6 +95,7 @@ static inline void busLoad(struct Vb* vb, struct V810* c, uint32_t a, unsigned s
 
 static inline void busStore(struct Vb* vb, struct V810* c, uint32_t a, unsigned size) {
 	struct VbBus* const b = &vb->s.bus;
+	vb->wait.stored = true;
 	busTo(vb, c->clock, false);
 	while (b->stores + (b->storeEnd > c->clock) >= 2) {
 		if (b->storeEnd > c->clock) {

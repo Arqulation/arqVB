@@ -128,8 +128,23 @@ static void linkControl(struct VbPorts* p, uint8_t v, int32_t now) {
 	}
 }
 
+// The timer's ticks up to a time
+static void timerRun(struct VbPorts* p, int32_t now) {
+	while (p->tickAt <= now) {
+		p->tickAt += TICK;
+		p->tick = p->tick == 4 ? 0 : p->tick + 1;
+		if ((p->tcr & TCR_ENABLE) && ((p->tcr & TCR_FAST) || !p->tick)) {
+			timerCount(p);
+		}
+	}
+}
+
 uint32_t portsRead(struct Vb* vb, uint32_t a) {
-	const struct VbPorts* const p = &vb->s.ports;
+	struct VbPorts* const p = &vb->s.ports;
+	if ((a & 0x3F) == TLR || (a & 0x3F) == THR || (a & 0x3F) == TCR) {
+		timerRun(p, vb->s.cpu.clock);
+		vb->wait.stored = true; // it changes with nothing due
+	}
 	switch (a & 0x3F) {
 	case CCR: return 0x6D | p->ccr | (p->linkWaits || p->linkAt != VB_NEVER ? 2 : 0);
 	case CCSR: return 0x60 | p->ccsr | (p->ccsr & CCSR_WRITE ? 1 : 0);
@@ -171,13 +186,7 @@ void portsWrite(struct Vb* vb, uint32_t a, uint8_t v) {
 
 void portsRun(struct Vb* vb, int32_t now) {
 	struct VbPorts* const p = &vb->s.ports;
-	while (p->tickAt <= now) {
-		p->tickAt += TICK;
-		p->tick = p->tick == 4 ? 0 : p->tick + 1;
-		if ((p->tcr & TCR_ENABLE) && ((p->tcr & TCR_FAST) || !p->tick)) {
-			timerCount(p);
-		}
-	}
+	timerRun(p, now);
 	if (p->padAt <= now) {
 		padDone(p, vb->s.pad);
 	}
@@ -186,10 +195,20 @@ void portsRun(struct Vb* vb, int32_t now) {
 	}
 }
 
+// When the counter next comes to 0, if that asks for an interrupt. Its other ticks are only counted, when the program
+// looks and at the end of a frame at the latest.
+static int32_t timerNext(const struct VbPorts* p) {
+	if (!(p->tcr & TCR_ENABLE) || !(p->tcr & TCR_INTERRUPT) || !(p->counter | p->reload)) {
+		return VB_NEVER;
+	}
+	int32_t const counts = p->counter ? p->counter : p->reload + 1;
+	int32_t const ticks = p->tcr & TCR_FAST ? counts : counts * 5 - p->tick;
+	return p->tickAt + (ticks - 1) * TICK;
+}
+
 int32_t portsNext(const struct Vb* vb) {
 	const struct VbPorts* const p = &vb->s.ports;
-	// With the timer off its ticks are only counted, at the end of a frame at the latest
-	int32_t next = p->tcr & TCR_ENABLE ? p->tickAt : VB_NEVER;
+	int32_t next = timerNext(p);
 	next = p->padAt < next ? p->padAt : next;
 	return p->linkAt < next ? p->linkAt : next;
 }

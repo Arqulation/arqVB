@@ -536,6 +536,8 @@ uint32_t vipRead(struct Vb* vb, uint32_t a) {
 	case CTA: return v->cta;
 	case XPSTTS: {
 		bool const out = v->drawing && vb->s.cpu.clock - v->blockFrom < SBOUT_CLOCKS;
+		// The one thing read that changes with nothing due: a loop that saw it can't be passed over
+		vb->wait.stored |= out;
 		return (out ? 0x8000 : 0) | (uint32_t) v->block << 8 | (v->overtime ? 0x10 : 0) |
 			(v->drawing ? v->shown ? 4 : 8 : 0) | (v->xpen ? XP_ON : 0);
 	}

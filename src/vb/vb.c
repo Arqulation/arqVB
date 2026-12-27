@@ -144,6 +144,75 @@ static inline bool more(struct V810* c, uint32_t op, uint32_t low) {
 	return true;
 }
 
+#ifndef VB_TRACE // which is to see every instruction
+// Whether the bus is as it was a round ago, seen from the clock. A time that the round left alone is as good if it was
+// over by then: it's the same time in every round to come. True too if the round never used the bus.
+static inline bool busAgain(const struct VbBus* was, const struct VbBus* b, int32_t clock, int32_t round) {
+	if (!memcmp(was, b, sizeof *b)) {
+		return true;
+	}
+	return b->free - was->free == round && b->refresh - was->refresh == round && !b->stores && !was->stores &&
+		(b->readyAt - was->readyAt == round || (b->readyAt == was->readyAt && b->readyAt <= clock)) &&
+		(b->spaceAt - was->spaceAt == round || (b->spaceAt == was->spaceAt && b->spaceAt <= was->free)) &&
+		b->next == was->next && b->queue == was->queue && b->arriving == was->arriving && b->op == was->op &&
+		b->before == was->before && b->loaded == was->loaded;
+}
+
+// After a branch back. What a program can read only changes when something is due or by its own stores (but
+// for the timer and a bit of XPSTTS, and their reads say so as a store does). So if it's back
+// with all the processor and the bus has as they were at an earlier branch, and stored nothing between, it does the same
+// again until something is due: those rounds are passed over, as many as end before then. A refresh shifts the clocks of
+// a round, so it can take many until one is the same; the round kept to compare with is a later one after 64 of
+// them, and then after twice as many each time.
+static __attribute__((noinline)) void again(struct Vb* vb, struct V810* c, uint32_t from) {
+	struct VbWait* const w = &vb->wait;
+	struct VbBus* const b = &vb->s.bus;
+	if (from != w->from) {
+		if (++w->others < 16) {
+			return;
+		}
+		w->from = from;
+		w->stored = true;
+	}
+	w->others = 0;
+	if (w->stored || !w->on) {
+		w->stored = w->kept = false;
+		w->rounds = 0;
+		w->most = 2; // a loop is worth a copy after its second round
+		return;
+	}
+	// The refresh first, as it's seldom at the same place and quickly looked at
+	if (w->kept && (b->refresh - w->bus.refresh == c->clock - w->cpu.clock || b->refresh == w->bus.refresh) &&
+		!memcmp(w->cpu.r, c->r, sizeof c->r)) {
+		int32_t const was = w->cpu.clock, round = c->clock - was;
+		w->cpu.clock = c->clock;
+		bool const same = busAgain(&w->bus, b, was, round) && !memcmp(&w->cpu, c, sizeof *c);
+		w->cpu.clock = was;
+		if (same) {
+			int32_t const past = c->clock < vb->limit ? (vb->limit - 1 - c->clock) / round * round : 0;
+			c->clock += past;
+			if (b->free != w->bus.free) {
+				b->free += past;
+				b->refresh += past;
+				b->readyAt += b->readyAt != w->bus.readyAt ? past : 0;
+				b->spaceAt += b->spaceAt != w->bus.spaceAt ? past : 0;
+			}
+			w->stored = true; // less than a round is left
+			return;
+		}
+	}
+	if (++w->rounds >= w->most) {
+		w->cpu = *c;
+		w->bus = *b;
+		w->kept = true;
+		w->rounds = 0;
+		w->most = w->most < 64 ? 64 : w->most * 2;
+	}
+}
+
+#define V810_AGAIN again
+#endif
+
 // Ports and memory are one space here
 #define V810_NAME(x) cpu##x
 #define V810_BUS struct Vb
@@ -235,6 +304,7 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 		portsRun(vb, c->clock);
 		vipRun(vb, c->clock);
 		vbLines(vb);
+		vb->wait.stored = vb->wait.on = true;
 		while (c->clock < vb->limit) {
 			if (c->halted && (c->dead || !cpuWanted(c))) {
 				c->clock = vb->limit; // nothing happens before then
@@ -246,6 +316,7 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 			cpuStep(vb, c);
 		}
 	}
+	vb->wait.on = false;
 	// What the last instruction ran past, so that every time left is after now
 	portsRun(vb, c->clock);
 	vipRun(vb, c->clock);

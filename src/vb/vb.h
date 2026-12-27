@@ -125,8 +125,21 @@ struct VbState {
 	uint8_t vip[VB_VIP];
 };
 
+// A loop that may only be waiting, for passing over its rounds (again() in vb.c). It isn't part of the machine.
+struct VbWait {
+	struct V810 cpu;                // as they were at the end of an earlier round
+	struct VbBus bus;
+	uint32_t from;                  // the branch back
+	uint32_t rounds, most;          // since then, and how many until a later round is kept instead
+	uint32_t others;                // branches back from elsewhere since the last one from here
+	bool on;                        // a frame is running, not one instruction
+	bool kept;
+	bool stored;                    // something was, since the last branch back from here
+};
+
 struct Vb {
 	struct VbState s;
+	struct VbWait wait;
 	uint8_t* rom;                   // the machine's own copy
 	uint32_t romSize;               // a power of two: the cartridge repeats through its 16 MB
 	int32_t limit;                  // the clock when something is due next

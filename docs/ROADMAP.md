@@ -103,16 +103,22 @@ The drawing went first, eight dots at a time instead of one: pictures, sound and
 122 of 122 games and test programs. Frames a second on an RK3566 at 1.8 GHz over the first 2,000 frames, 50 being full
 speed, with the slowest second in brackets. Later levels aren't measured.
 
-| Game | One dot at a time | Eight |
-|---|---|---|
-| A maze shooter, Japanese | 69 (59) | 99 (89) |
-| The same, American | 72 (61) | 102 (89) |
-| A platformer | 101 (63) | 115 (83) |
-| Bowling | 101 (67) | 116 (89) |
-| Squash | 85 (71) | 99 (93) |
-| A fixed shooter | 125 (85) | 147 (88) |
-| Golf | 127 (87) | 133 (96) |
-| An unreleased ball game | 111 (96) | 120 (105) |
+| Game | One dot at a time | Eight | Waiting loops passed over |
+|---|---|---|---|
+| A maze shooter, Japanese | 69 (59) | 99 (89) | 124 (98) |
+| The same, American | 72 (61) | 102 (89) | 125 (98) |
+| A platformer | 101 (63) | 115 (83) | 142 (82) |
+| Bowling | 101 (67) | 116 (89) | 187 (99) |
+| Squash | 85 (71) | 99 (93) | 187 (143) |
+| A fixed shooter | 125 (85) | 147 (88) | 148 (91) |
+| Golf | 127 (87) | 133 (96) | 133 (86) |
+| An unreleased ball game | 111 (96) | 120 (105) | 268 (183) |
+
+Then the loops that only wait for something due: once one is back with the processor and the bus exactly as they were, its
+rounds are passed over (`again` in vb.c). The timer is only due where it comes to 0 and interrupts; until then its ticks
+are counted when they're looked at, so a read now sees a tick that comes during it, as a write did. But for that, 122 of
+122 are the same again. How much of a game's time it passes over goes from 2% (the fixed shooter) to 86% (the ball game), and a
+game's heaviest seconds, which wait least, gain least.
 
 What's left is mostly the processor.
 
