@@ -155,7 +155,11 @@ character at once with SSE2 or NEON: the same pictures in 15,000 scenes made at 
 The squash game was slower with the recompiler because its waiting loop was never passed over: a loop in ROM can end several
 blocks, and only the last one compiled was made to look for it. Since that was put right, and loops that turn out to do
 something are compiled again without the look, it's twice as fast on x86, and the others gain up to 15%: the table's last
-column. The bus and VIP changes made after that cost up to about 7% on another handheld. `jitlock` compares the recompiler with the instructions alone, frame by
+column. The bus and VIP changes made after that cost up to about 7% on another handheld. Since then
+programs with the cache off, which the recompiler leaves to the instructions' own code, got up to 25% faster, and loads from the RAM
+are done without a call. The final build on the RK3566, with other work on the machine: the eight games average 185 to 335 with
+slowest seconds of 133 to 224, and six of the library's heaviest programs average 148 to 225 with slowest seconds of 81 to 151. The
+81 is a game that fills memory for its first two seconds; after that its slowest is 189. An RK3326 hasn't been tried. `jitlock` compares the recompiler with the instructions alone, frame by
 frame: 122 of 122 the same on x86, and eight of eight on AArch64 and ARMv7.
 
 ## The GPU renderer
