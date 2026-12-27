@@ -72,9 +72,34 @@ static inline bool busNext(struct Vb* vb, int32_t before, bool ahead, bool waste
 	return true;
 }
 
+// All that starts before a time with the cache on: refreshes and stores
+static inline void busCached(struct VbBus* b, int32_t now) {
+	for (;;) {
+		int32_t const store = !b->stores ? INT32_MAX : b->stored[0] > b->free ? b->stored[0] : b->free;
+		if (b->refresh <= store) {
+			int32_t const refresh = b->refresh > b->free ? b->refresh : b->free;
+			if (refresh >= now) {
+				return;
+			}
+			b->free = refresh + BUS_REFRESH_CLOCKS;
+			b->refresh += BUS_REFRESH;
+		} else if (store >= now) {
+			return;
+		} else {
+			b->free = b->storeEnd = store + b->storeClocks[0];
+			b->stored[0] = b->stored[1];
+			b->storeClocks[0] = b->storeClocks[1];
+			b->stores--;
+		}
+	}
+}
+
 static inline void busTo(struct Vb* vb, int32_t now, bool wasted) {
-	bool const ahead = !(vb->s.cpu.chcw & 2);
-	while (vb->s.bus.free < now && busNext(vb, now, ahead, wasted)) {
+	if (vb->s.cpu.chcw & 2) {
+		busCached(&vb->s.bus, now);
+		return;
+	}
+	while (vb->s.bus.free < now && busNext(vb, now, true, wasted)) {
 	}
 }
 
@@ -111,7 +136,9 @@ static inline void busLoad(struct Vb* vb, struct V810* c, uint32_t a, unsigned s
 static inline void busStore(struct Vb* vb, struct V810* c, uint32_t a, unsigned size) {
 	struct VbBus* const b = &vb->s.bus;
 	vb->wait.stored = true;
-	busTo(vb, c->clock, false);
+	if (b->stores || b->refresh < c->clock || !(c->chcw & 2)) {
+		busTo(vb, c->clock, false);
+	}
 	while (b->stores + (b->storeEnd > c->clock) >= 2) {
 		if (b->storeEnd > c->clock) {
 			c->clock = b->storeEnd;
@@ -165,6 +192,39 @@ static inline void busAhead(struct Vb* vb, int32_t now) {
 // The next halfword of program with the cache off
 static inline void busProgram(struct Vb* vb, struct V810* c, uint32_t a) {
 	struct VbBus* const b = &vb->s.bus;
+	int32_t const now = c->clock, soon = b->refresh - 2 * 8;
+	if (__builtin_expect(!b->stores && a == b->next && soon > now && soon > b->free && (a & 0x07FFFFF0) >= 0x07000000 &&
+		(a & 0x00FFFFF0) != 0x00FFFFF0, 1)) {
+		// The next of a program in ROM, with no store or refresh in the way: the same as below, but for those
+		int32_t const clocks = 2 * (4 - (vb->s.ports.wcr & 1));
+		int32_t free = b->free, readyAt = b->readyAt;
+		uint32_t queue = b->queue, arriving = b->arriving;
+		while (queue + 4 <= BUS_QUEUE) {
+			int32_t const fetch = b->spaceAt > free ? b->spaceAt : free;
+			if (fetch >= now && queue) {
+				break;
+			}
+			free = readyAt = fetch + clocks;
+			arriving = 4 - ((a + queue) & 2);
+			queue += arriving;
+			if (fetch >= now) {
+				break;
+			}
+		}
+		int32_t clock = now;
+		if (readyAt > now && queue - arriving < 2) {
+			clock = c->clock = readyAt;
+		}
+		b->free = free;
+		b->readyAt = readyAt;
+		b->arriving = (uint8_t) (readyAt > clock ? arriving : 0);
+		if (queue + 4 > BUS_QUEUE) {
+			b->spaceAt = clock;
+		}
+		b->queue = (uint8_t) (queue - 2);
+		b->next = a + 2;
+		return;
+	}
 	if (b->stores) {
 		busTo(vb, c->clock, false);
 	} else {

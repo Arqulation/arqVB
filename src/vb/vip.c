@@ -663,6 +663,12 @@ static void show(struct Vb* vb, unsigned eye) {
 			for (int i = 0; i < 8; i++) {
 				memcpy(lines + i, in + (x + i) * 64 + y / 4, 2);
 			}
+			if (blank(cellOf(lines))) {
+				for (int i = 0; i < 8; i++) {
+					memset(&vb->picture[eye][y + i][x], 0, 8);
+				}
+				continue;
+			}
 			Cell const c = turned(cellOf(lines));
 			memcpy(lines, &c, sizeof lines);
 			for (int i = 0; i < 8; i++) {
