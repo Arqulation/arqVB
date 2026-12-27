@@ -140,7 +140,7 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 	{ "arq_vb_link_mode", "Link Mode", NULL,
 		"Two consoles joined by the link cable, for games that two play. Together: both are here, player 2 on the second "
 		"controller. For play over a network each player needs this on, in RetroArch's netplay. The picture is the Software "
-		"renderer's. Applies when a game next starts.",
+		"renderer's. Applies when a game next starts or is reset.",
 		NULL, "link",
 		{ { "off", "Off" }, { "together", "Together" }, { NULL, NULL } },
 		"off" },
@@ -269,7 +269,10 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 	(void) device;
 }
 
+static void linkFollow(void);
+
 void retro_reset(void) {
+	linkFollow();
 	vb.slowMirrors = optionIs(environ_cb, "arq_vb_mirrors", "enabled");
 	vbReset(&vb);
 	arqPairReset();
@@ -652,6 +655,52 @@ static void describeMemory(void) {
 	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 }
 
+// Starts or stops the second console as Link Mode says. True if that's a change
+static bool linkRead(void) {
+	bool const wanted = optionIs(environ_cb, "arq_vb_link_mode", "together");
+	if (!vb.rom || wanted == arqPairRunning()) {
+		return false;
+	}
+	if (!wanted) {
+		linkStop();
+		return true;
+	}
+	struct retro_game_info const game = { .path = "game.vb", .data = vb.rom, .size = vb.romSize };
+	const char* saves = NULL;
+	char error[256];
+	environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves);
+	if (!linkStart(environ_cb, &game, saves, error, sizeof error)) {
+		arqLoadError(environ_cb, log_cb, "arqVB", "Link Mode is off: %s.", error);
+		return false;
+	}
+	return true;
+}
+
+static int scaleAlone; // the GPU renderer's, kept while there are two consoles
+
+// The same at a reset, when there's a picture already: with two consoles it's the software's, so the GPU's waits
+static void linkFollow(void) {
+	if (!linkRead()) {
+		return;
+	}
+#if ARQ_VB_GPU
+	if (arqPairRunning() && vb.scenes) {
+		scaleAlone = scale;
+		vbKeepScenes(&vb, false);
+		scale = 1;
+	} else if (!arqPairRunning() && scaleAlone && vbKeepScenes(&vb, true)) {
+		scale = scaleAlone;
+		scaleAlone = 0;
+	}
+#endif
+	struct retro_system_av_info info;
+	retro_get_system_av_info(&info);
+	environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
+	describeInputs();
+	optionsForget();
+	readOptions();
+}
+
 bool retro_load_game(const struct retro_game_info* game) {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
 	if (!game || !environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
@@ -664,14 +713,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	romCrc = (uint32_t) crc32(0, vb.rom, vb.romSize);
 	readOptions();
-	if (optionIs(environ_cb, "arq_vb_link_mode", "together")) {
-		const char* saves = NULL;
-		char error[256];
-		environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves);
-		if (!linkStart(environ_cb, game, saves, error, sizeof error)) {
-			arqLoadError(environ_cb, log_cb, "arqVB", "Link Mode is off: %s.", error);
-		}
-	}
+	linkRead();
 #if ARQ_VB_GPU
 	if (!arqPairRunning()) {
 		startRenderer();
@@ -692,6 +734,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 void retro_unload_game(void) {
 	cheatCount = 0;
 	linkStop();
+	scaleAlone = 0;
 	vbFree(&vb);
 }
 
