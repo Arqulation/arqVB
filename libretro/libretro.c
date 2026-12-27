@@ -4,6 +4,10 @@
 #include "libretro.h"
 #include "files.h"
 #include "options.h"
+#if ARQ_VB_GPU
+#include "gpu/gpu.h"
+#include "screen.h"
+#endif
 #include "vb/vb.h"
 
 #include <file/archive_file.h>
@@ -32,10 +36,26 @@ static uint32_t video[VB_HEIGHT * VB_WIDTH * VB_EYES];
 // What the two pictures are shown as
 enum View { LEFT, RIGHT, GLASSES, SIDE_BY_SIDE, CROSS_EYED };
 static enum View view;
+static int scale = 1; // of the picture the GPU draws
 static bool faceButtons; // the second D-pad is the face buttons, and A and B the shoulders
 
 // The keys, categories and order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+#if ARQ_VB_GPU
+	{ "arq_vb_renderer", "Renderer", NULL,
+		"Software draws the console's own picture. OpenGL and Vulkan draw it again on the GPU, at the Resolution below. "
+		"Applies when a game next starts.",
+		NULL, "video",
+		{ { "Software", NULL }, { "OpenGL", NULL }, { "Vulkan", NULL }, { NULL, NULL } },
+		"Software" },
+	{ "arq_vb_resolution", "Resolution", NULL,
+		"How many times the console's resolution OpenGL and Vulkan draw at. Scaled and rotated backgrounds get sharper; "
+		"the rest is drawn dot by dot and looks the same. Applies when a game next starts.",
+		NULL, "video",
+		{ { "1x", NULL }, { "2x", NULL }, { "3x", NULL }, { "4x", NULL }, { "5x", NULL }, { "6x", NULL }, { "7x", NULL },
+			{ "8x", NULL }, { NULL, NULL } },
+		"2x" },
+#endif
 	{ "arq_vb_view", "Picture", NULL,
 		"The console shows each eye its own picture. Left Eye and Right Eye: one of them. 3D Glasses: both in one, "
 		"for glasses with coloured lenses. Side by Side: both, for a viewer that shows each eye its half. "
@@ -78,6 +98,10 @@ static bool showOptions(void) {
 	struct retro_core_option_display lenses = { "arq_vb_glasses", glasses }, colour = { "arq_vb_colour", !glasses };
 	environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &lenses);
 	environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &colour);
+#if ARQ_VB_GPU
+	struct retro_core_option_display resolution = { "arq_vb_resolution", !optionIs(environ_cb, "arq_vb_renderer", "Software") };
+	environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &resolution);
+#endif
 	return true;
 }
 
@@ -139,7 +163,8 @@ void retro_get_system_info(struct retro_system_info* info) {
 
 static struct retro_game_geometry geometry(void) {
 	unsigned const width = view >= SIDE_BY_SIDE ? VB_WIDTH * 2 : VB_WIDTH;
-	return (struct retro_game_geometry) { width, VB_HEIGHT, VB_WIDTH * 2, VB_HEIGHT, (float) width / VB_HEIGHT };
+	unsigned const s = (unsigned) scale;
+	return (struct retro_game_geometry) { width * s, VB_HEIGHT * s, VB_WIDTH * 2 * s, VB_HEIGHT * s, (float) width / VB_HEIGHT };
 }
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
@@ -223,7 +248,7 @@ static uint16_t readPad(void) {
 	return pad;
 }
 
-static uint32_t colours[VB_EYES][256]; // of each brightness
+static uint32_t colours[VB_EYES][256]; // of each brightness: the last is the colour itself
 
 static void setColours(int eye, uint32_t full) {
 	for (uint32_t i = 0; i < 256; i++) {
@@ -287,8 +312,39 @@ static void drawEye(int eye, uint32_t* to, unsigned pitch) {
 	}
 }
 
+#if ARQ_VB_GPU
+static bool showOnGpu(void) {
+	int const first = view == RIGHT || view == CROSS_EYED;
+	struct GpuView const v = { { first, !first }, view >= GLASSES ? 2 : 1, view == GLASSES, { colours[first][255], colours[!first][255] } };
+	return screenDraw(&vb, &v, scale, video_cb);
+}
+
+static void startRenderer(void) {
+	static const struct OptionChoice renderers[] = { { "Software", SOFTWARE }, { "OpenGL", OPENGL }, { "Vulkan", VULKAN } };
+	enum Renderer const renderer = (enum Renderer) optionChoice(environ_cb, "arq_vb_renderer", renderers, 3, SOFTWARE);
+	scale = 1;
+	if (renderer != SOFTWARE && vbKeepScenes(&vb, true)) {
+		if (screenAsk(environ_cb, log_cb, renderer)) {
+			struct retro_variable resolution = { "arq_vb_resolution", NULL };
+			int const s = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &resolution) && resolution.value ? atoi(resolution.value) : 2;
+			scale = s < 1 ? 1 : s > 8 ? 8 : s;
+		} else {
+			vbKeepScenes(&vb, false);
+			if (log_cb) {
+				log_cb(RETRO_LOG_WARN, "arqVB: the frontend has no such renderer: the software picture is shown.\n");
+			}
+		}
+	}
+}
+#endif
+
 static void showPicture(void) {
-	unsigned const width = geometry().base_width;
+#if ARQ_VB_GPU
+	if (vb.scenes && showOnGpu()) {
+		return;
+	}
+#endif
+	unsigned const width = view >= SIDE_BY_SIDE ? VB_WIDTH * 2 : VB_WIDTH;
 	if (view == GLASSES) {
 		// No two lenses share a colour
 		uint32_t* to = video;
@@ -309,6 +365,9 @@ static void showPicture(void) {
 void retro_run(void) {
 	changeOptions();
 	input_poll_cb();
+#if ARQ_VB_GPU
+	screenFrame();
+#endif
 	vbRun(&vb, readPad());
 	showPicture();
 	audio_batch_cb(*vb.sound, vb.samples);
@@ -368,6 +427,9 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	romCrc = (uint32_t) crc32(0, vb.rom, vb.romSize);
 	readOptions();
+#if ARQ_VB_GPU
+	startRenderer();
+#endif
 	describeInputs();
 	describeMemory();
 	return true;

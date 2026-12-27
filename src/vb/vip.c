@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "vb/parts.h"
 
+#include <stdlib.h>
+#include <string.h>
+
 // The VIP. A display frame is 20 ms, and is the emulator's frame too: at 0 the frame clock rises, at 3 to 8 ms
 // the left picture is shown and at 13 to 18 the right one. Drawing starts with a game frame, every FRMCYC + 1
 // display frames, and does 8 lines at a time into the frame buffer that isn't shown.
@@ -459,8 +462,45 @@ static void drawObjects(const struct Vb* vb, unsigned group, const struct Levels
 	}
 }
 
+static void keepScene(struct Vb* vb) {
+	struct VbScenes* const k = vb->scenes;
+	const struct VbVip* const v = &vb->s.vipRegs;
+	if (!v->block) {
+		k->now = (k->now + 1) % VB_SCENES;
+		k->scene[k->now].serial = ++k->serial;
+		k->scene[k->now].memories = 0;
+		k->scene[k->now].whole = false;
+	}
+	struct VbScene* const s = &k->scene[k->now];
+	if (v->block && !s->memories) {
+		return; // its beginning is missing
+	}
+	const struct VbSceneMemory* const last = s->memories ? s->memory[s->memories - 1] : NULL;
+	if (!last || k->written || memcmp(last->palettes, v->palettes, sizeof last->palettes) || memcmp(last->objects, v->objects, sizeof last->objects)) {
+		struct VbSceneMemory** const m = &s->memory[s->memories];
+		*m = *m ? *m : malloc(sizeof **m);
+		if (!*m) {
+			s->memories = 0;
+			return;
+		}
+		memcpy((*m)->memory, vb->s.vip + 0x20000, 0x20000);
+		for (int i = 0; i < 4; i++) {
+			memcpy((*m)->memory + 0x20000 + i * 0x2000, vb->s.vip + i * 0x8000 + 0x6000, 0x2000);
+		}
+		memcpy((*m)->palettes, v->palettes, sizeof (*m)->palettes);
+		memcpy((*m)->objects, v->objects, sizeof (*m)->objects);
+		(*m)->block = v->block;
+		s->memories++;
+	}
+	k->written = false;
+	s->background[v->block] = v->backgroundNow;
+}
+
 static void drawBlock(struct Vb* vb) {
 	struct VbVip* const v = &vb->s.vipRegs;
+	if (vb->scenes) {
+		keepScene(vb);
+	}
 	struct Lines lines[VB_EYES];
 	for (unsigned eye = 0; eye < VB_EYES; eye++) {
 		for (int n = 0; n < COLUMNS + 2; n++) {
@@ -504,6 +544,16 @@ static void drawBlock(struct Vb* vb) {
 			}
 		}
 	}
+	if (vb->scenes) {
+		struct VbScene* const s = &vb->scenes->scene[vb->scenes->now];
+		for (unsigned eye = 0; eye < VB_EYES; eye++) {
+			const uint8_t* const out = vb->s.vip + framebuffer(eye, !v->shown) + v->block * 2;
+			for (int x = 0; x < VB_WIDTH; x++) {
+				memcpy(&s->drawn[eye][x][v->block * 2], out + x * 64, 2);
+			}
+		}
+		s->whole = v->block == BLOCKS - 1 && s->memories;
+	}
 	// A new background colour is used after the first 8 lines
 	v->backgroundNow = v->background;
 }
@@ -543,6 +593,39 @@ static void gameFrame(struct Vb* vb, int32_t at) {
 
 // Showing a picture
 
+// The scene a picture was drawn from: the one that comes nearest, for a program may have drawn in the picture too. That's
+// surer than following what becomes of each, since a state may bring back other pictures.
+static void findScene(struct Vb* vb, unsigned eye, const uint8_t* picture) {
+	struct VbScenes* const k = vb->scenes;
+	int least = VB_OVER + 1;
+	k->shown[eye].scene = NULL;
+	k->shown[eye].overs = 0;
+	for (int i = 0; i < VB_SCENES && least; i++) {
+		const struct VbScene* const s = &k->scene[(k->now + VB_SCENES - i) % VB_SCENES];
+		int differ = 0;
+		for (int x = 0; s->whole && x < VB_WIDTH && differ < least; x++) {
+			if (memcmp(s->drawn[eye][x], picture + x * 64, VB_HEIGHT / 4)) {
+				for (int y = 0; y < VB_HEIGHT / 4; y++) {
+					differ += s->drawn[eye][x][y] != picture[x * 64 + y];
+				}
+			}
+		}
+		if (s->whole && differ < least) {
+			least = differ;
+			k->shown[eye].scene = s;
+		}
+	}
+	const struct VbScene* const s = k->shown[eye].scene;
+	for (int x = 0; least && s && x < VB_WIDTH; x++) {
+		for (int y = 0; y < VB_HEIGHT / 4; y++) {
+			if (s->drawn[eye][x][y] != picture[x * 64 + y]) {
+				k->shown[eye].over[k->shown[eye].overs].x = (uint16_t) x;
+				k->shown[eye].over[k->shown[eye].overs++].y = (uint16_t) (y * 4);
+			}
+		}
+	}
+}
+
 // A dot's light is how long the LED is on, times how often it's pulsed for the column. About 128 of the
 // brightness registers' units is as bright as an eye can see.
 static void show(struct Vb* vb, unsigned eye) {
@@ -552,6 +635,9 @@ static void show(struct Vb* vb, unsigned eye) {
 	const uint8_t* const in = vb->s.vip + framebuffer(eye, v->shown);
 	const uint8_t* const table = vb->s.vip + 0x3DC00 + eye * 0x200;
 	unsigned entry = v->cta >> 8 * eye & 0xFF;
+	if (vb->scenes) {
+		findScene(vb, eye, in);
+	}
 	for (int x = 0; x < VB_WIDTH; x += 8) {
 		// The light of each of 8 columns, by level
 		uint64_t light[4] = { 0 };
@@ -559,7 +645,11 @@ static void show(struct Vb* vb, unsigned eye) {
 			unsigned const repeat = (half(table + entry * 2) >> 8) + 1;
 			for (int i = 1; i < 4; i++) {
 				unsigned const n = levels[i] * repeat;
-				light[i] |= (uint64_t) ((n > 128 ? 128 : n) * 255 / 128 * 0x01010101u) << part;
+				unsigned const bright = (n > 128 ? 128 : n) * 255 / 128;
+				light[i] |= (uint64_t) (bright * 0x01010101u) << part;
+				if (vb->scenes) {
+					vb->scenes->shown[eye].light[x / 4 + part / 32][i] = (uint8_t) bright;
+				}
 			}
 			entry = v->dpctrl & DP_LOCK ? entry : (entry - 1) & 0xFF;
 		}
@@ -605,6 +695,9 @@ static void displayStage(struct Vb* vb, unsigned stage) {
 			show(vb, eye);
 		} else {
 			memset(vb->picture[eye], 0, sizeof vb->picture[eye]);
+			if (vb->scenes) {
+				vb->scenes->shown[eye].scene = NULL;
+			}
 		}
 		break;
 	case 2:

@@ -23,6 +23,22 @@ target_include_directories(arq_vb PUBLIC src)
 target_link_libraries(arq_vb PUBLIC arqulators-v810)
 target_compile_options(arq_vb PRIVATE -O3)
 
+# The GPU renderer (src/gpu), on Arqulators' gfx: OpenGL or Vulkan. Its shaders are compiled to SPIR-V, and to GLSL for
+# GL, as it builds. gfx needs C++ for AMD's Vulkan Memory Allocator, so what links it is linked as C++.
+option(ARQ_VB_GPU "Build the OpenGL and Vulkan renderer" ON)
+if(ARQ_VB_GPU)
+	enable_language(CXX)
+	include(arqulators/cmake/gfx.cmake)
+	arqulators_gfx()
+	add_library(arq_vb_gpu STATIC src/gpu/gpu.c)
+	target_link_libraries(arq_vb_gpu PUBLIC arq_vb arqulators-gfx)
+	arqulators_spirv(arq_vb_gpu src/gpu/shaders/scene.vert src/gpu/shaders/scene.frag)
+	add_executable(gputest tests/gputest.c)
+	target_include_directories(gputest PRIVATE arqulators/libretro)
+	target_link_libraries(gputest arq_vb_gpu)
+	set_target_properties(gputest PROPERTIES LINKER_LANGUAGE CXX)
+endif()
+
 # The libretro core
 add_library(arq_vb_libretro SHARED libretro/libretro.c)
 if(ANDROID)
@@ -31,15 +47,31 @@ endif()
 target_compile_definitions(arq_vb_libretro PRIVATE ARQ_VB_VERSION="${ARQ_VB_VERSION}")
 target_link_libraries(arq_vb_libretro arq_vb arqulators-libretro arqulators-archive ZLIB::ZLIB)
 set_target_properties(arq_vb_libretro PROPERTIES PREFIX "")
+if(ARQ_VB_GPU)
+	target_sources(arq_vb_libretro PRIVATE libretro/screen.c)
+	target_compile_definitions(arq_vb_libretro PRIVATE ARQ_VB_GPU=1)
+	target_link_libraries(arq_vb_libretro arq_vb_gpu)
+	set_target_properties(arq_vb_libretro PROPERTIES LINKER_LANGUAGE CXX)
+endif()
 target_link_options(arq_vb_libretro PRIVATE -Wl,--version-script=${ARQULATORS_LINK_SCRIPT} -Wl,--no-undefined)
 
 # The standalone app: Arqulators' (arqulators/app) with the core linked in, named by app.cmake
 option(ARQ_VB_APP "Build arq_vb, the standalone SDL2 app" OFF)
 if(ARQ_VB_APP)
+	set(gpuSources)
+	set(gpuLibs)
+	if(ARQ_VB_GPU)
+		set(gpuSources libretro/screen.c)
+		set(gpuLibs arq_vb_gpu)
+	endif()
 	arqulators_app(arq_vb-app DESCRIPTOR ${CMAKE_CURRENT_SOURCE_DIR}/app.cmake
-		SOURCES libretro/libretro.c app/hooks.c INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
-		LIBS arq_vb arqulators-libretro)
+		SOURCES libretro/libretro.c app/hooks.c ${gpuSources} INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/libretro
+		LIBS arq_vb arqulators-libretro ${gpuLibs} VULKAN_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/deps/vulkan/include)
 	target_compile_definitions(arq_vb-app PRIVATE ARQ_VB_VERSION="${ARQ_VB_VERSION}")
+	if(ARQ_VB_GPU)
+		target_compile_definitions(arq_vb-app PRIVATE ARQ_VB_GPU=1)
+		set_target_properties(arq_vb-app PROPERTIES LINKER_LANGUAGE CXX)
+	endif()
 endif()
 
 # The machine's tests, and a frontend that checks the core's states replay exactly

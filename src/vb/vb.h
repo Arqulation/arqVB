@@ -137,8 +137,47 @@ struct VbWait {
 	bool stored;                    // something was, since the last branch back from here
 };
 
+// What the VIP drew a picture from, for the GPU to draw it again larger (src/gpu). None of it is part of the machine,
+// which draws its own pictures all the same.
+enum {
+	VB_SCENES = 4,                  // the last ones drawn
+	VB_BLOCKS = VB_HEIGHT / 8,      // a picture is drawn in blocks of 8 lines
+	VB_SCENE_MEMORY = 0x28000,      // the VIP's memory from 20000 on, and then the characters
+	VB_OVER = 1024,                 // the most places a program may have drawn over a scene
+};
+
+struct VbSceneMemory {
+	uint8_t memory[VB_SCENE_MEMORY];
+	uint16_t palettes[8], objects[4];
+	int block;                      // the first drawn with it
+};
+
+struct VbScene {
+	bool whole;                     // all of it was drawn
+	uint32_t serial;
+	int memories;                   // more than one if the program changed something while it was drawn
+	struct VbSceneMemory* memory[VB_BLOCKS];
+	uint8_t background[VB_BLOCKS];
+	uint8_t drawn[VB_EYES][VB_WIDTH][VB_HEIGHT / 4]; // what the VIP made of it, 2 bits a dot, by which it's known again
+};
+
+struct VbScenes {
+	struct VbScene scene[VB_SCENES];
+	int now;                        // the one being drawn
+	uint32_t serial;
+	bool written;                   // to the VIP's memory, since the last block
+	struct {
+		const struct VbScene* scene; // NULL if the picture isn't one of those
+		// Where the picture isn't what the VIP made of the scene, since a program may draw in it too: 4 dots, down
+		int overs;
+		struct { uint16_t x, y; } over[VB_OVER];
+		uint8_t light[VB_WIDTH / 4][4]; // the brightness of each level, for every 4 columns
+	} shown[VB_EYES];
+};
+
 struct Vb {
 	struct VbState s;
+	struct VbScenes* scenes;        // or NULL: kept only if someone wants them (vbKeepScenes)
 	struct VbWait wait;
 	struct Jit* jit;                // the recompiler, or NULL where there is none
 	uint8_t* rom;                   // the machine's own copy
@@ -161,3 +200,5 @@ uint8_t vbPeek(const struct Vb*, uint32_t address);
 void vbLoaded(struct Vb*);
 // One instruction and nothing else of the machine, for measuring its clocks
 void vbStep(struct Vb*);
+// Starts keeping scenes, or stops. False if there isn't the memory.
+bool vbKeepScenes(struct Vb*, bool on);

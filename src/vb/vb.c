@@ -99,6 +99,9 @@ static inline void store(struct Vb* vb, uint32_t a, uint32_t v, unsigned size) {
 	for (unsigned i = 0; i < size; i++) {
 		p[i] = (uint8_t) (v >> 8 * i);
 	}
+	if (vb->scenes && !(a >> 24 & 7)) {
+		vb->scenes->written = true;
+	}
 #if VB_JIT
 	a &= 0x07FFFFFF;
 	if (a >> 24 == 5 && vb->jit && vbJitMap(vb)[(a & (VB_WRAM - 1)) >> V810JIT_PAGE]) {
@@ -347,6 +350,21 @@ void vbLines(struct Vb* vb) {
 	vb->limit = next < VB_FRAME ? next : VB_FRAME;
 }
 
+bool vbKeepScenes(struct Vb* vb, bool on) {
+	if (vb->scenes && !on) {
+		for (int i = 0; i < VB_SCENES; i++) {
+			for (int n = 0; n < VB_BLOCKS; n++) {
+				free(vb->scenes->scene[i].memory[n]);
+			}
+		}
+		free(vb->scenes);
+		vb->scenes = NULL;
+	} else if (!vb->scenes && on) {
+		vb->scenes = calloc(1, sizeof *vb->scenes);
+	}
+	return !on || vb->scenes;
+}
+
 bool vbLoad(struct Vb* vb, const uint8_t* rom, size_t size, const char** why) {
 	vbFree(vb);
 	// The vectors are at the end of the 16 MB, so where a file of another size would sit isn't known
@@ -373,6 +391,7 @@ void vbFree(struct Vb* vb) {
 #if VB_JIT
 	vbJitFree(vb);
 #endif
+	vbKeepScenes(vb, false);
 	free(vb->rom);
 	vb->rom = NULL;
 	vb->romSize = 0;
@@ -475,6 +494,12 @@ void vbLoaded(struct Vb* vb) {
 	s->pad = (uint16_t) ((s->pad & ~VB_PAD_BATTERY) | VB_PAD_SIGNATURE);
 	s->unused = 0;
 	vbLines(vb);
+	if (vb->scenes) {
+		// The drawing under way goes on from memory it wasn't begun with
+		vb->scenes->written = true;
+		vb->scenes->scene[vb->scenes->now].whole = false;
+		vb->scenes->scene[vb->scenes->now].memories = 0;
+	}
 #if VB_JIT
 	vbJitStateLoaded(vb);
 #endif
