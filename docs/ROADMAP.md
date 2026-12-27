@@ -106,8 +106,9 @@ real set.
 x86, AArch64 and ARMv7 came out the same, and the sanitizers found nothing (gcc -fsanitize=address,undefined, linked
 statically, on a machine that isn't the desktop). rcheevos' own code finds all its 128 KB at the right addresses. In the
 app, rewinding shows the same pictures in reverse and playing on shows them again, with run-ahead (2 frames) and
-without; and two copies of it played 25 seconds of netplay on one machine with no state differing at its checks. Left:
-netplay between two devices, and a real set, which needs an account.
+without; and two copies of it played 25 seconds of netplay on one machine with no state differing at its checks. An AArch64
+handheld and an x86-64 laptop did the same over a home network, ordinary and with Link Mode, 22 seconds each. Left: a real
+set, which needs an account.
 
 ## 5. Speed
 
