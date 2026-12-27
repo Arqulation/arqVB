@@ -13,7 +13,8 @@ had been turned on in the same write as its reset, which works now; and
 three are versions of one demo. It turns a 10 ms timer on, clears about 12 KB of RAM with the cache off, and only then says
 where its interrupts go: by the bus's clocks here the first one comes too early, and nothing acknowledges it. A
 console may well stop there too; nobody has said. Of the other two,
-one waits for a second console on the link cable, and the other, by the same author, probably does too. Two golf games
+one waits for a second console on the link cable, and so does the other, by the same author: with Link Mode they find each
+other and swap bytes, and both show pictures. Two golf games
 that stopped at a dim logo wait for frame buffer 0 to be shown with drawing off, which settled when the buffers swap: as a
 drawing starts. With that, only the three versions of the one demo show nothing at all. (The core's tester, `coretest`, presses Start, A and Right by
 itself, so its pictures are never of a game left alone; `vbrun` presses only what it's told.)
@@ -166,6 +167,28 @@ console's dots and lines; the rest looks the same. Dots a program put in the pic
 At 1x every dot is the same as the machine's: `gputest` checks that, on 122 of 122 games and test programs with Vulkan (1,200
 frames, one in 7 looked at) and in 9,000 scenes made at random, a third of them changing while they're drawn, half with
 OpenGL. It costs more than the software picture, not less.
+
+## The link port
+
+Link Mode (`libretro/link.c`, on Arqulators' cable and second console) has two consoles in one core. A byte is sent as its
+transfer starts and is there 1,400 clocks later; the console that waits for the clock answers with its own, and both have
+the other's when the last bit is through, at 3,200 clocks. The two control lines take 1,400 clocks as well, where the
+wire takes next to none. `linktest` swaps 1,240 bytes each way between two consoles, on x86, AArch64 and ARMv7, the same
+every time. Two homebrew programs for two players find each other and swap 170 to 300 bytes in 60 seconds, nearly
+all of them answered, when the players press at different times; pressed at the same instant both start as the one with the clock, and
+neither hears the other. No commercial game was seen to use the port for two. With Link Mode on, 106 of 106 programs of the library replay
+their states exactly. On a Snapdragon 8-class handheld two consoles run at 190 to 200 frames a second. States hold both consoles, and two copies of the app play it over netplay on one machine. Turning it on needs
+a new start or a reset. The second console's battery RAM isn't kept in a file. One console on each device isn't
+done: an answer is due within 160 us, which no network makes.
+
+The Rumble Pack (`src/vb/rumble.c`) knows its bytes and the driver chip's effects by the names in its data sheet; how strong and long
+each feels is a reading of those names, not measured, and it hasn't been felt on a pad.
+
+## Beside other emulators
+
+Looked at on 2026-12-26 for what they offer, not for code: Beetle VB, Red Viper, VUEPort, the MiSTer core, and smaller ones.
+Left out on purpose: VR headsets, colour packs and colouring by depth, sound tracks from files, colour consoles that
+never were, and a debugger. The picture is always the console's 50 Hz.
 
 ## Defaults that may change
 
