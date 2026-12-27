@@ -49,59 +49,139 @@ static inline int32_t extend(uint32_t v, unsigned bits) {
 
 // Drawing, 8 lines at a time
 
+// 8 lines of 8 dots each, a line to a lane with its leftmost dot in the lowest bits: a character as it is in memory. The
+// compiler makes this SSE2 or NEON.
+typedef uint16_t Cell __attribute__((vector_size(16)));
+
+enum { COLUMNS = VB_WIDTH / 8 };
+
 struct Lines {
-	uint8_t dots[8][VB_WIDTH + 8]; // 8 more, as dots go in by eights
-	int top; // the first one's place in the picture
+	Cell cells[COLUMNS + 2]; // one more on each side, for what sticks out
+	int top; // the first line's place in the picture
 };
+
+#ifdef __clang__
+#define LANES(v, a, b, c, d, e, f, g, h) __builtin_shufflevector(v, v, a, b, c, d, e, f, g, h)
+#else
+#define LANES(v, a, b, c, d, e, f, g, h) __builtin_shuffle(v, (Cell) { a, b, c, d, e, f, g, h })
+#endif
+
+static inline Cell cellOf(const void* p) {
+	Cell c;
+	memcpy(&c, p, sizeof c);
+	return c;
+}
+
+static inline Cell all(unsigned v) {
+	return (Cell) { 0 } + (uint16_t) v;
+}
+
+static inline bool blank(Cell c) {
+	uint64_t v[2];
+	memcpy(v, &c, sizeof v);
+	return !(v[0] | v[1]);
+}
+
+// Lines for columns, which the frame buffers have: each lane is then a column, its uppermost dot in the lowest bits. The
+// same again brings them back.
+static inline Cell turned(Cell v) {
+	static const Cell first4 = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF }, first2 = { 0xFFFF, 0xFFFF, 0, 0, 0xFFFF, 0xFFFF },
+		first1 = { 0xFFFF, 0, 0xFFFF, 0, 0xFFFF, 0, 0xFFFF };
+	Cell o = LANES(v, 4, 5, 6, 7, 0, 1, 2, 3);
+	v = (((v & 0x00FF) | o << 8) & first4) | ((o >> 8 | (v & 0xFF00)) & ~first4);
+	o = LANES(v, 2, 3, 0, 1, 6, 7, 4, 5);
+	v = (((v & 0x0F0F) | (o & 0x0F0F) << 4) & first2) | (((o >> 4 & 0x0F0F) | (v & 0xF0F0)) & ~first2);
+	o = LANES(v, 1, 0, 3, 2, 5, 4, 7, 6);
+	return (((v & 0x3333) | (o & 0x3333) << 2) & first1) | (((o >> 2 & 0x3333) | (v & 0xCCCC)) & ~first1);
+}
 
 // A character's dots in a line, left to right from the lowest bits
 static inline uint32_t character(const struct Vb* vb, uint32_t n, uint32_t line) {
 	return half(vb->s.vip + (n >> 9 << 15 | 0x6000 | (n & 511) << 4 | line << 1));
 }
 
-static inline void dot(uint8_t* to, uint32_t cell, const uint16_t* palettes, uint32_t line, int x) {
-	uint32_t const c = line >> 2 * (cell & 0x2000 ? 7 - x : x) & 3;
-	if (c) {
-		*to = palettes[cell >> 14] >> 2 * c & 3;
-	}
-}
-
-// A palette's levels, each in all 8 bytes, for dots(): 0 is see-through
+// A palette's levels, each in all 8 of a line's dots. 0 is see-through.
 struct Levels {
-	uint64_t of[4];
+	uint16_t of[4];
 };
 
 static inline struct Levels levelsOf(uint16_t palette) {
 	struct Levels l = { { 0 } };
 	for (unsigned c = 1; c < 4; c++) {
-		l.of[c] = (palette >> 2 * c & 3) * UINT64_C(0x0101010101010101);
+		l.of[c] = (uint16_t) ((palette >> 2 * c & 3) * 0x5555);
 	}
 	return l;
 }
 
-// A character's line from its dot at first on, at most count of them: the leftmost in the lowest byte, as every
-// machine this is built for has it in memory. All 8 bytes there are written.
-static inline void dots(uint8_t* to, uint32_t cell, const struct Levels* levels, uint32_t line, int first, int count) {
-	if (!line) {
-		return;
+// These are for a line in 16 bits or 8 of them in a Cell alike
+
+// Both bits of each dot that isn't see-through
+#define SEEN(v) ((((v) | (v) >> 1) & 0x5555) * 3)
+
+// The line's colours through a palette
+#define THROUGH(v, l) (((v) & ~((v) >> 1) & 0x5555) * 3 & (l)->of[1]) | (((v) >> 1 & ~(v) & 0x5555) * 3 & (l)->of[2]) | \
+	(((v) & (v) >> 1 & 0x5555) * 3 & (l)->of[3])
+
+// Its dots the other way round
+#define FLIPPED_4(v) (((v) >> 4 & 0x0F0F) | ((v) & 0x0F0F) << 4)
+#define FLIPPED_2(v) (((v) >> 2 & 0x3333) | ((v) & 0x3333) << 2)
+
+static inline Cell cellFlipped(Cell v) {
+	v = v >> 8 | v << 8;
+	v = FLIPPED_4(v);
+	return FLIPPED_2(v);
+}
+
+static inline uint32_t lineFlipped(uint32_t v) {
+	v = v >> 8 | (v & 0xFF) << 8;
+	v = FLIPPED_4(v);
+	return FLIPPED_2(v);
+}
+
+// The dots of a line from one on, so many
+static inline unsigned dotsOf(int first, int count) {
+	return ((1u << 2 * count) - 1) << 2 * first;
+}
+
+// 8 dots of each line over what's there, from a column on
+static inline void put(struct Lines* to, int column, Cell v, const struct Levels* l) {
+	unsigned const by = 2 * (column & 7);
+	Cell* const at = to->cells + ((column + 8) >> 3);
+	Cell const seen = SEEN(v), dots = THROUGH(v, l);
+	at[0] = (at[0] & ~(seen << by)) | dots << by;
+	if (by) {
+		at[1] = (at[1] & ~(seen >> (16 - by))) | dots >> (16 - by);
 	}
-	// The line's bits apart, 2 to a byte
-	uint64_t v = (line | (uint64_t) line << 24) & UINT64_C(0x000000FF000000FF);
-	v = (v | v << 12) & UINT64_C(0x000F000F000F000F);
-	v = (v | v << 6) & UINT64_C(0x0303030303030303);
-	if (cell & 0x2000) {
-		v = __builtin_bswap64(v);
+}
+
+// ... or of one line
+static inline void putLine(struct Lines* to, int i, int column, uint32_t seen, uint32_t dots) {
+	unsigned const by = 2 * (column & 7);
+	uint16_t* const at = (uint16_t*) (to->cells + ((column + 8) >> 3)) + i;
+	seen <<= by;
+	dots <<= by;
+	at[0] = (uint16_t) ((at[0] & ~seen) | dots);
+	at[8] = (uint16_t) ((at[8] & ~(seen >> 16)) | dots >> 16);
+}
+
+// A character's lines for the 8 being drawn, of which the first is its line at from (-7 to 7), with what's of its
+// neighbours in memory in the lines it doesn't have
+static inline Cell characterCell(const struct Vb* vb, uint32_t cell, int from) {
+	uint32_t const n = cell & 0x7FF;
+	const uint8_t* const p = vb->s.vip + (n >> 9 << 15 | 0x6000 | (n & 511) << 4);
+	if (cell & 0x1000) {
+		Cell const v = cellOf(p - 2 * from);
+		return LANES(v, 7, 6, 5, 4, 3, 2, 1, 0);
 	}
-	v >>= 8 * first;
-	if (count < 8) {
-		v &= (UINT64_C(1) << 8 * count) - 1;
-	}
-	uint64_t const low = (v & UINT64_C(0x0101010101010101)) * 0xFF, high = (v >> 1 & UINT64_C(0x0101010101010101)) * 0xFF;
-	const uint64_t* const of = levels[cell >> 14].of;
-	uint64_t old;
-	memcpy(&old, to, 8);
-	old = (old & ~(low | high)) | (low & ~high & of[1]) | (high & ~low & of[2]) | (low & high & of[3]);
-	memcpy(to, &old, 8);
+	return cellOf(p + 2 * from);
+}
+
+// The lanes from one up to another, of those there are
+static inline Cell lanes(int from, int to) {
+	static const uint16_t edge[24] = { [8] = 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
+	from = from < 0 ? 0 : from > 8 ? 8 : from;
+	to = to < 0 ? 0 : to > 8 ? 8 : to;
+	return cellOf(edge + 8 - from) & cellOf(edge + 16 - to);
 }
 
 struct Background {
@@ -126,7 +206,6 @@ static inline uint32_t cellLine(const struct Vb* vb, uint32_t cell, int32_t y) {
 
 static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, const struct Levels* levels, struct Lines* to) {
 	const uint8_t* const high = vb->s.vip + 0x20000;
-	const uint16_t* const palettes = vb->s.vipRegs.palettes;
 	uint32_t const head = half(w);
 	unsigned const kind = head >> 12 & 3;
 	int const gp = extend(half(w + 4), 10);
@@ -149,12 +228,38 @@ static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, const
 	b.beyond = half(high + (half(w + 20) << 1));
 
 	int const left = gx < 0 ? 0 : gx, right = gx + width > VB_WIDTH ? VB_WIDTH : gx + width;
+	if (left >= right) {
+		return;
+	}
+	if (kind == 0) {
+		// Whole cells, from two rows of the map unless they're level with the picture's
+		int32_t const y = my + to->top - gy;
+		int const in = y & 7;
+		Cell const upper = lanes(gy - to->top, gy - to->top + height), rows[2] = { upper & lanes(0, 8 - in), upper & lanes(8 - in, 8) };
+		int32_t const from = mx - gx;
+		for (int row = 0; row < 2; row++) {
+			if (blank(rows[row])) {
+				continue;
+			}
+			for (int column = left; column < right;) {
+				int32_t const x = from + column;
+				int const first = x & 7, count = 8 - first < right - column ? 8 - first : right - column;
+				uint32_t const cell = cellAt(&b, x, y + 8 * row);
+				Cell v = characterCell(vb, cell, in - 8 * row) & rows[row];
+				if (!blank(v)) {
+					v = cell & 0x2000 ? cellFlipped(v) : v;
+					put(to, column - first, count < 8 ? v & all(dotsOf(first, count)) : v, &levels[cell >> 14]);
+				}
+				column += count;
+			}
+		}
+		return;
+	}
 	for (int i = 0; i < 8; i++) {
 		int const line = to->top + i - gy;
-		if (line < 0 || line >= height || left >= right) {
+		if (line < 0 || line >= height) {
 			continue;
 		}
-		uint8_t* const out = to->dots[i];
 		if (kind == 2) {
 			const uint8_t* const p = high + ((param + (uint32_t) line * 16) & 0x1FFFE);
 			// The fields' places are OR'd in, so parameters that aren't aligned read others
@@ -164,25 +269,46 @@ static void drawWorld(const struct Vb* vb, const uint8_t* w, unsigned eye, const
 			int const from = left - gx + (dp < 0 ? (eye ? 0 : -dp) : eye ? dp : 0);
 			uint32_t x = ((uint32_t) (int16_t) half(high + at) << 6) + dx * (uint32_t) from;
 			uint32_t y = ((uint32_t) (int16_t) half(high + (at | 4)) << 6) + dy * (uint32_t) from;
-			for (int column = left; column < right; column++, x += dx, y += dy) {
-				int32_t const sx = (int32_t) x >> 9, sy = (int32_t) y >> 9;
-				uint32_t const cell = cellAt(&b, sx, sy);
-				dot(out + column, cell, palettes, cellLine(vb, cell, sy), sx & 7);
+			// The character's line that the last dot was in, turned and through its palette: the next is often there too
+			int32_t lastX = INT32_MIN, lastY = 0;
+			uint32_t seen = 0, colours = 0;
+			for (int column = left; column < right;) {
+				int const start = column & ~7, end = start + 8 < right ? start + 8 : right;
+				uint32_t some = 0, dots = 0;
+				for (; column < end; column++, x += dx, y += dy) {
+					int32_t const sx = (int32_t) x >> 9, sy = (int32_t) y >> 9;
+					if (sx >> 3 != lastX || sy != lastY) {
+						lastX = sx >> 3;
+						lastY = sy;
+						uint32_t const cell = cellAt(&b, sx, sy);
+						uint32_t v = cellLine(vb, cell, sy);
+						v = cell & 0x2000 ? lineFlipped(v) : v;
+						seen = SEEN(v);
+						colours = THROUGH(v, &levels[cell >> 14]);
+					}
+					some |= (seen >> 2 * (sx & 7) & 3) << 2 * (column & 7);
+					dots |= (colours >> 2 * (sx & 7) & 3) << 2 * (column & 7);
+				}
+				if (some) {
+					putLine(to, i, start, some, dots);
+				}
 			}
 			continue;
 		}
-		int32_t x = mx + left - gx;
 		int32_t const y = my + line;
-		if (kind == 1) {
-			uint32_t const at = ((param + (uint32_t) line * 4) & 0x1FFFE) | (eye ? 2 : 0);
-			x += extend(half(high + at), 13);
-		}
+		uint32_t const at = ((param + (uint32_t) line * 4) & 0x1FFFE) | (eye ? 2 : 0);
+		int32_t const from = mx - gx + extend(half(high + at), 13);
 		for (int column = left; column < right;) {
+			int32_t const x = from + column;
+			int const first = x & 7, count = 8 - first < right - column ? 8 - first : right - column;
 			uint32_t const cell = cellAt(&b, x, y);
-			int const count = 8 - (x & 7) < right - column ? 8 - (x & 7) : right - column;
-			dots(out + column, cell, levels, cellLine(vb, cell, y), x & 7, count);
+			uint32_t v = cellLine(vb, cell, y);
+			if (v) {
+				v = (cell & 0x2000 ? lineFlipped(v) : v) & dotsOf(first, count);
+				uint32_t const seen = SEEN(v), dots = THROUGH(v, &levels[cell >> 14]);
+				putLine(to, i, column - first, seen, dots);
+			}
 			column += count;
-			x += count;
 		}
 	}
 }
@@ -315,21 +441,15 @@ static void drawObjects(const struct Vb* vb, unsigned group, const struct Levels
 		if ((eyes & 0xC000) && y < to->top + 8 && y + 8 > to->top) {
 			uint32_t const cell = half(o + 6);
 			int const jp = extend(eyes, 10), jx = extend(half(o), 10);
-			for (unsigned eye = 0; eye < VB_EYES; eye++) {
-				if (!(eyes & 0x8000 >> eye)) {
-					continue;
-				}
-				int const x = jx + (eye ? jp : -jp);
-				int const skipped = x < 0 ? -x : 0, end = x + 8 > VB_WIDTH ? VB_WIDTH - x : 8;
-				if (skipped >= end) {
-					continue;
-				}
-				for (int i = 0; i < 8; i++) {
-					int const line = to[eye].top + i - y;
-					if (line < 0 || line > 7) {
-						continue;
+			int const from = to->top - y;
+			Cell v = characterCell(vb, cell, from) & lanes(-from, 8 - from);
+			if (!blank(v)) {
+				v = cell & 0x2000 ? cellFlipped(v) : v;
+				for (unsigned eye = 0; eye < VB_EYES; eye++) {
+					int const x = jx + (eye ? jp : -jp);
+					if (eyes & 0x8000 >> eye && x > -8 && x < VB_WIDTH) {
+						put(&to[eye], x, v, &levels[cell >> 14]);
 					}
-					dots(to[eye].dots[i] + x + skipped, cell, levels, cellLine(vb, cell, line), skipped, end - skipped);
 				}
 			}
 		}
@@ -343,7 +463,9 @@ static void drawBlock(struct Vb* vb) {
 	struct VbVip* const v = &vb->s.vipRegs;
 	struct Lines lines[VB_EYES];
 	for (unsigned eye = 0; eye < VB_EYES; eye++) {
-		memset(lines[eye].dots, v->backgroundNow, sizeof lines[eye].dots);
+		for (int n = 0; n < COLUMNS + 2; n++) {
+			lines[eye].cells[n] = all(v->backgroundNow * 0x5555u);
+		}
 		lines[eye].top = v->block * 8;
 	}
 	struct Levels levels[8];
@@ -373,14 +495,13 @@ static void drawBlock(struct Vb* vb) {
 	}
 	for (unsigned eye = 0; eye < VB_EYES; eye++) {
 		uint8_t* const out = vb->s.vip + framebuffer(eye, !v->shown) + v->block * 2;
-		uint16_t columns[VB_WIDTH] = { 0 };
-		for (int i = 0; i < 8; i++) {
-			for (int x = 0; x < VB_WIDTH; x++) {
-				columns[x] |= (uint16_t) (lines[eye].dots[i][x] << 2 * i);
+		for (int n = 0; n < COLUMNS; n++) {
+			uint16_t columns[8];
+			Cell const c = turned(lines[eye].cells[n + 1]);
+			memcpy(columns, &c, sizeof columns);
+			for (int x = 0; x < 8; x++) {
+				memcpy(out + (n * 8 + x) * 64, columns + x, 2);
 			}
-		}
-		for (int x = 0; x < VB_WIDTH; x++) {
-			memcpy(out + x * 64, columns + x, 2);
 		}
 	}
 	// A new background colour is used after the first 8 lines
@@ -431,20 +552,33 @@ static void show(struct Vb* vb, unsigned eye) {
 	const uint8_t* const in = vb->s.vip + framebuffer(eye, v->shown);
 	const uint8_t* const table = vb->s.vip + 0x3DC00 + eye * 0x200;
 	unsigned entry = v->cta >> 8 * eye & 0xFF;
-	uint8_t light[4] = { 0 };
-	for (int x = 0; x < VB_WIDTH; x++) {
-		if (!(x & 3)) {
+	for (int x = 0; x < VB_WIDTH; x += 8) {
+		// The light of each of 8 columns, by level
+		uint64_t light[4] = { 0 };
+		for (int part = 0; part < 64; part += 32) {
 			unsigned const repeat = (half(table + entry * 2) >> 8) + 1;
 			for (int i = 1; i < 4; i++) {
 				unsigned const n = levels[i] * repeat;
-				light[i] = (uint8_t) ((n > 128 ? 128 : n) * 255 / 128);
+				light[i] |= (uint64_t) ((n > 128 ? 128 : n) * 255 / 128 * 0x01010101u) << part;
 			}
 			entry = v->dpctrl & DP_LOCK ? entry : (entry - 1) & 0xFF;
 		}
 		for (int y = 0; y < VB_HEIGHT; y += 8) {
-			uint32_t const column = half(in + x * 64 + y / 4);
+			uint16_t lines[8];
 			for (int i = 0; i < 8; i++) {
-				vb->picture[eye][y + i][x] = light[column >> 2 * i & 3];
+				memcpy(lines + i, in + (x + i) * 64 + y / 4, 2);
+			}
+			Cell const c = turned(cellOf(lines));
+			memcpy(lines, &c, sizeof lines);
+			for (int i = 0; i < 8; i++) {
+				// A line's bits apart, 2 to a byte, and then each of them all over its byte
+				uint64_t const ones = UINT64_C(0x0101010101010101);
+				uint64_t d = (lines[i] | (uint64_t) lines[i] << 24) & UINT64_C(0x000000FF000000FF);
+				d = (d | d << 12) & UINT64_C(0x000F000F000F000F);
+				d = (d | d << 6) & UINT64_C(0x0303030303030303);
+				uint64_t const low = (d & ones) * 0xFF, high = (d >> 1 & ones) * 0xFF;
+				d = (low & ~high & light[1]) | (high & ~low & light[2]) | (low & high & light[3]);
+				memcpy(&vb->picture[eye][y + i][x], &d, 8);
 			}
 		}
 	}
