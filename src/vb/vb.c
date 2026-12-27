@@ -178,7 +178,7 @@ static __attribute__((noinline)) void again(struct Vb* vb, struct V810* c, uint3
 	if (w->stored || !w->on) {
 		w->stored = w->kept = false;
 		w->rounds = 0;
-		w->most = 2; // a loop is worth a copy after its second round
+		w->most = 12; // short loops that do something else end before they cost a copy
 		return;
 	}
 	// The refresh first, as it's seldom at the same place and quickly looked at

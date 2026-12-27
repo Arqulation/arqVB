@@ -118,7 +118,8 @@ Then the loops that only wait for something due: once one is back with the proce
 rounds are passed over (`again` in vb.c). The timer is only due where it comes to 0 and interrupts; until then its ticks
 are counted when they're looked at, so a read now sees a tick that comes during it, as a write did. But for that, 122 of
 122 are the same again. How much of a game's time it passes over goes from 2% (the fixed shooter) to 86% (the ball game), and a
-game's heaviest seconds, which wait least, gain least.
+game's heaviest seconds, which wait least, gain least. The golf game's slowest second lost 7 frames to it, in every run (95 to 88);
+keeping the first copy later raised its average to 140 but not that, so the cause isn't known.
 
 What's left is mostly the processor.
 
