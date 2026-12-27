@@ -121,7 +121,34 @@ are counted when they're looked at, so a read now sees a tick that comes during 
 game's heaviest seconds, which wait least, gain least. The golf game's slowest second lost 7 frames to it, in every run (95 to 88);
 keeping the first copy later raised its average to 140 but not that, so the cause isn't known.
 
-What's left is mostly the processor.
+Then the recompiler, Arqulators' for the V810 (`ARQ_VB_JIT=0` turns it off). Run in step with the instructions' own code,
+and the whole machine compared after each of 1,500 frames, 122 of 122 were the same. Then the drawing again, a whole
+character at once with SSE2 or NEON: the same pictures in 15,000 scenes made at random, and the same everything in 122 of
+122. On the RK3566, again the average with the slowest second in brackets:
+
+| Game | Neither | Recompiler | Whole characters too |
+|---|---|---|---|
+| A maze shooter, Japanese | 119 (93) | 139 (117) | 209 (134) |
+| The same, American | 120 (93) | 140 (105) | 204 (116) |
+| A platformer | 136 (77) | 168 (127) | 209 (171) |
+| Bowling | 179 (95) | 213 (134) | 274 (153) |
+| Squash | 178 (138) | 137 (123) | 165 (147) |
+| A fixed shooter | 141 (81) | 257 (199) | 351 (212) |
+| Golf | 133 (84) | 169 (107) | 177 (124) |
+| An unreleased ball game | 261 (182) | 266 (192) | 331 (233) |
+
+The squash game is slower with the recompiler, and it isn't known why yet.
+
+## The GPU renderer
+
+OpenGL or Vulkan, at 1 to 8 times the console's resolution (`src/gpu`, on Arqulators' gfx). The machine still draws its
+own pictures, so states, netplay and what a program reads back are the same with any renderer. Beside that it keeps what
+each was drawn from (`struct VbScene`), and the GPU draws it again larger. Affine worlds get sharper, by steps in between the
+console's dots and lines; the rest looks the same. Dots a program put in the picture itself come from the machine's own.
+
+At 1x every dot is the same as the machine's: `gputest` checks that, on 122 of 122 games and test programs with Vulkan (1,200
+frames, one in 7 looked at) and in 9,000 scenes made at random, a third of them changing while they're drawn, half with
+OpenGL. It costs more than the software picture, not less.
 
 ## Defaults that may change
 
