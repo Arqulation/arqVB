@@ -6,6 +6,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "v810jit.h"
+#if V810JIT_HERE && !defined(VB_TRACE)
+#define VB_JIT 1
+bool vbJitInit(struct Vb*);
+void vbJitFree(struct Vb*);
+bool vbJitRun(struct Vb*);
+void vbJitStepped(struct Vb*, uint32_t from);
+void vbJitWritten(struct Vb*, uint32_t address, unsigned size);
+void vbJitStateLoaded(struct Vb*);
+const uint8_t* vbJitMap(const struct Vb*);
+#else
+#define VB_JIT 0
+#endif
+
 // The memory map. The processor puts 27 bits of an address out, and the upper three of them pick an area:
 // 0 the VIP, 1 the VSU, 2 the ports, 4 the expansion port, 5 the RAM, 6 the cartridge's RAM, 7 its ROM. Each
 // repeats through its 16 MB. A place with nothing there reads 0 and keeps nothing. (What an unused one reads
@@ -85,6 +99,12 @@ static inline void store(struct Vb* vb, uint32_t a, uint32_t v, unsigned size) {
 	for (unsigned i = 0; i < size; i++) {
 		p[i] = (uint8_t) (v >> 8 * i);
 	}
+#if VB_JIT
+	a &= 0x07FFFFFF;
+	if (a >> 24 == 5 && vb->jit && vbJitMap(vb)[(a & (VB_WRAM - 1)) >> V810JIT_PAGE]) {
+		vbJitWritten(vb, 0x05000000 | (a & (VB_WRAM - 1)), size);
+	}
+#endif
 }
 
 static inline uint32_t loadClocks(struct Vb* vb, struct V810* c, uint32_t a, unsigned size) {
@@ -236,7 +256,82 @@ static __attribute__((noinline)) void again(struct Vb* vb, struct V810* c, uint3
 #define V810_OUT32 V810_ST32
 #define V810_MISS busMiss
 #define V810_MORE(m, c, op, low) more(c, op, low)
+#define V810_TOLD(m, code, at) busSetBefore(&(m)->s.bus, 0)
 #include "v810.inc"
+
+#if VB_JIT
+// Programs are where they're found with an address's top five bits all 0 or, for the ROM, all 1. Anywhere else they run
+// without the recompiler.
+static inline uint32_t programPc(uint32_t key) {
+	return key & 0x08000000 ? key | 0xF0000000 : key & 0x0FFFFFFF;
+}
+
+static inline const uint8_t* program(const struct Vb* vb, uint32_t a) {
+	unsigned const area = a >> 24;
+	return area == 7 || area == 0xFF ? vb->rom + (a & (vb->romSize - 1)) :
+		area == 5 && a - 0x05000000 < VB_WRAM ? vb->s.wram + (a - 0x05000000) : NULL;
+}
+
+static inline uint32_t programSpace(const struct Vb* vb, uint32_t a) {
+	return !program(vb, a) ? 0 : a >> 24 == 5 ? VB_WRAM - (a & (VB_WRAM - 1)) : vb->romSize - (a & (vb->romSize - 1));
+}
+
+static uint32_t jitLoad(struct Vb* vb, unsigned kind, uint32_t a) {
+	struct V810* const c = &vb->s.cpu;
+	switch (kind) {
+	case V810JIT_S8: return (uint32_t) (int32_t) (int8_t) loadClocks(vb, c, a, 1);
+	case V810JIT_S16: return (uint32_t) (int32_t) (int16_t) loadClocks(vb, c, a & ~1u, 2);
+	case V810JIT_IN8: return loadClocks(vb, c, a, 1);
+	case V810JIT_IN16: return loadClocks(vb, c, a & ~1u, 2);
+	default: return loadClocks(vb, c, a & ~3u, 4);
+	}
+}
+
+static void jitStore(struct Vb* vb, unsigned kind, uint32_t a, uint32_t v) {
+	struct V810* const c = &vb->s.cpu;
+	switch (kind) {
+	case V810JIT_8: case V810JIT_IN8: storeClocks(vb, c, a, (uint8_t) v, 1); break;
+	case V810JIT_16: case V810JIT_IN16: storeClocks(vb, c, a & ~1u, (uint16_t) v, 2); break;
+	default: storeClocks(vb, c, a & ~3u, v, 4); break;
+	}
+}
+
+// For busLoad, which asks what this instruction is and what the last one was
+static inline void jitAccess(struct Vb* vb, unsigned kind, unsigned variant) {
+	vb->s.bus.op = kind >= V810JIT_IN8 ? 0x38 : 0x30;
+	vb->s.bus.before = variant == BUS_ROW || variant == BUS_USES_ROW ? 0x30 : 0;
+}
+
+#define V810JIT_NAME(x) vbJit##x
+#define V810JIT_BUS struct Vb
+#define V810JIT_ENV "ARQ_VB_JIT"
+#define V810JIT_CPU(m) (&(m)->s.cpu)
+#define V810JIT_SLOT(m) ((m)->jit)
+#define V810JIT_LIMIT(m) ((m)->limit)
+#define V810JIT_RAM(m) ((m)->s.wram)
+#define V810JIT_RAM_AT 0x05000000u
+#define V810JIT_RAM_SIZE VB_WRAM
+#define V810JIT_SOURCE program
+#define V810JIT_SPACE programSpace
+#define V810JIT_PC_OF programPc
+#define V810JIT_LOAD jitLoad
+#define V810JIT_STORE jitStore
+#define V810JIT_STEP(m) cpuStep(m, &(m)->s.cpu)
+#define V810JIT_WANTED(m) cpuWanted(&(m)->s.cpu)
+#define V810JIT_AGAIN(m, from) again(m, &(m)->s.cpu, from)
+#define V810JIT_BEFORE(m) ((m)->s.bus.op | (uint32_t) (m)->s.bus.loaded << 8)
+#define V810JIT_SET_BEFORE(m, b) busSetBefore(&(m)->s.bus, b)
+#define V810JIT_AFTER busAfter
+#define V810JIT_WAITS busWaits
+#define V810JIT_VARIANT busVariant
+#define V810JIT_LIKE busLike
+#define V810JIT_ACCESS jitAccess
+#define V810JIT_MISSED busMissed
+#define V810JIT_JUMP_CLOCKS BUS_JUMP
+#define half jitHalf // (it has one too)
+#include "v810jit.inc"
+#undef half
+#endif
 
 uint8_t vbPeek(const struct Vb* vb, uint32_t address) {
 	return (uint8_t) load((struct Vb*) vb, address, 1);
@@ -268,10 +363,16 @@ bool vbLoad(struct Vb* vb, const uint8_t* rom, size_t size, const char** why) {
 	vb->romSize = (uint32_t) size;
 	memset(vb->s.sram, 0, sizeof vb->s.sram);
 	vbReset(vb);
+#if VB_JIT
+	vbJitInit(vb);
+#endif
 	return true;
 }
 
 void vbFree(struct Vb* vb) {
+#if VB_JIT
+	vbJitFree(vb);
+#endif
 	free(vb->rom);
 	vb->rom = NULL;
 	vb->romSize = 0;
@@ -293,6 +394,9 @@ void vbReset(struct Vb* vb) {
 	memset(s->vip, 0, sizeof s->vip);
 	memset(vb->picture, 0, sizeof vb->picture);
 	vb->samples = 0;
+#if VB_JIT
+	vbJitStateLoaded(vb);
+#endif
 }
 
 void vbRun(struct Vb* vb, uint16_t pad) {
@@ -313,7 +417,22 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 #ifdef VB_TRACE
 			VB_TRACE(vb);
 #endif
+#if VB_JIT
+			if (vb->jit && vbJitRun(vb)) {
+				continue;
+			}
+#endif
+			if (c->level >= 0 && cpuWanted(c)) {
+				busSetBefore(&s->bus, 0); // an interrupt's first instruction waits for nothing before it
+			}
+			uint32_t const from = c->pc;
 			cpuStep(vb, c);
+			(void) from;
+#if VB_JIT
+			if (vb->jit) {
+				vbJitStepped(vb, from);
+			}
+#endif
 		}
 	}
 	vb->wait.on = false;
@@ -324,6 +443,11 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 	busTo(vb, c->clock, false);
 	c->clock -= VB_FRAME;
 	busFrame(&s->bus);
+	// Of what the last instruction left only the difference it makes to the next is kept, so that a state doesn't show
+	// whether it was run by the recompiler
+	const uint8_t* const next = at(vb, c->pc, false);
+	uint32_t const op = next ? half(next) : 0;
+	busSetBefore(&s->bus, busLike(busVariant(s->bus.op | (uint32_t) s->bus.loaded << 8, op), op));
 	portsFrame(vb);
 	vipFrame(vb);
 	vsuFrame(vb);
@@ -351,4 +475,7 @@ void vbLoaded(struct Vb* vb) {
 	s->pad = (uint16_t) ((s->pad & ~VB_PAD_BATTERY) | VB_PAD_SIGNATURE);
 	s->unused = 0;
 	vbLines(vb);
+#if VB_JIT
+	vbJitStateLoaded(vb);
+#endif
 }

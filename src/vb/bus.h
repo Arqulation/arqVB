@@ -115,6 +115,17 @@ static inline int32_t busMiss(struct Vb* vb, const struct V810* c, uint32_t a) {
 	return busTake(vb, c->clock, 2 * busClocks(vb, a, false)) - c->clock;
 }
 
+// The same for the recompiler, or -1 with nothing done if it's over so many
+static inline int32_t busMissed(struct Vb* vb, uint32_t a, int32_t most) {
+	struct VbBus const kept = vb->s.bus;
+	int32_t const clocks = busMiss(vb, &vb->s.cpu, a);
+	if (clocks > most) {
+		vb->s.bus = kept;
+		return -1;
+	}
+	return clocks;
+}
+
 // The next halfword of program with the cache off
 static inline void busProgram(struct Vb* vb, struct V810* c, uint32_t a) {
 	struct VbBus* const b = &vb->s.bus;
@@ -138,28 +149,72 @@ static inline void busProgram(struct Vb* vb, struct V810* c, uint32_t a) {
 	b->next += 2;
 }
 
-static inline void busBegin(struct Vb* vb, struct V810* c, uint32_t op) {
-	// What sets the flags: the arithmetic, logic and shifts, and the last kind's floating point
-	static const uint64_t flags = UINT64_C(0x4400720000BAFFBE);
-	struct VbBus* const b = &vb->s.bus;
+// Whether an instruction uses the register that the one before it loaded
+static inline bool busUses(uint32_t op, unsigned loaded) {
 	// The opcodes that read their first register, and their second
 	static const uint64_t first = UINT64_C(0xFFBBF3000000FFFF), second = UINT64_C(0x4400000010BA7FBE);
-	if (b->loaded) {
-		unsigned const n = op >> 10 & 63;
-		if ((first >> n & 1 && (op & 31) == b->loaded) || (second >> n & 1 && (op >> 5 & 31) == b->loaded)) {
-			c->clock += BUS_LOADED;
-		}
-		b->loaded = 0;
+	unsigned const n = op >> 10 & 63;
+	return loaded && ((first >> n & 1 && (op & 31) == loaded) || (second >> n & 1 && (op >> 5 & 31) == loaded));
+}
+
+// The register it loads, or 0
+static inline uint8_t busLoads(uint32_t op) {
+	unsigned const n = op >> 10 & 63;
+	return n >= 0x30 && (n & 3) != 2 && !(n & 4) ? op >> 5 & 31 : 0;
+}
+
+// Whether it's a branch that waits for the flags of the one before it. BR and the branch that's never taken ask nothing
+// of them, so they don't.
+static inline bool busFlags(uint32_t op, unsigned before) {
+	// What sets the flags: the arithmetic, logic and shifts, and the last kind's floating point
+	static const uint64_t flags = UINT64_C(0x4400720000BAFFBE);
+	unsigned const n = op >> 10 & 63;
+	return n >= 0x20 && n < 0x28 && (op >> 9 & 7) != 5 && (flags >> before & 1);
+}
+
+static inline void busBegin(struct Vb* vb, struct V810* c, uint32_t op) {
+	struct VbBus* const b = &vb->s.bus;
+	if (b->loaded && busUses(op, b->loaded)) {
+		c->clock += BUS_LOADED;
 	}
-	if ((op >> 10 & 63) >= 0x30 && (op >> 10 & 3) != 2 && !(op >> 10 & 4)) {
-		b->loaded = op >> 5 & 31;
-	}
+	b->loaded = busLoads(op);
 	b->before = b->op;
 	b->op = (uint8_t) (op >> 10);
-	// BR and the branch that's never taken ask nothing of the flags, so they don't wait
-	if (b->op >= 0x20 && b->op < 0x28 && (op >> 9 & 7) != 5 && (flags >> b->before & 1)) {
+	if (busFlags(op, b->before)) {
 		c->clock += BUS_FLAGS;
 	}
+}
+
+// What an instruction leaves for the next one, for the recompiler: its opcode, and above it the register it loaded.
+// Only these differences come of it.
+enum { BUS_ALIKE, BUS_ROW, BUS_USES_ROW, BUS_WAITS_FLAGS, BUS_USES };
+
+static inline uint32_t busAfter(uint32_t op) {
+	return (op >> 10 & 63) | (uint32_t) busLoads(op) << 8;
+}
+
+static inline unsigned busVariant(uint32_t before, uint32_t op) {
+	unsigned const was = before & 63, n = op >> 10 & 63;
+	bool const row = was >= 0x30 && was <= 0x33;
+	return busUses(op, before >> 8) ? row ? BUS_USES_ROW : BUS_USES : busFlags(op, was) ? BUS_WAITS_FLAGS :
+		row && n >= 0x30 && n <= 0x33 ? BUS_ROW : BUS_ALIKE;
+}
+
+static inline unsigned busWaits(uint32_t before, uint32_t op) {
+	return (busUses(op, before >> 8) ? BUS_LOADED : 0) + (busFlags(op, before & 63) ? BUS_FLAGS : 0);
+}
+
+// Something to have come before that makes that difference to the instruction, always the same
+static inline uint32_t busLike(unsigned variant, uint32_t op) {
+	uint32_t const used = op & 31 && busUses(op, op & 31) ? op & 31 : op >> 5 & 31;
+	return variant == BUS_ROW ? 0x30 : variant == BUS_USES_ROW ? 0x30 | used << 8 : variant == BUS_USES ? 0x38 | used << 8 :
+		variant == BUS_WAITS_FLAGS ? 0x01 : 0;
+}
+
+static inline void busSetBefore(struct VbBus* b, uint32_t before) {
+	b->op = before & 63;
+	b->loaded = (uint8_t) (before >> 8);
+	b->before = 0;
 }
 
 static inline int32_t busJump(struct Vb* vb, const struct V810* c) {

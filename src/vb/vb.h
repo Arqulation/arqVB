@@ -140,6 +140,7 @@ struct VbWait {
 struct Vb {
 	struct VbState s;
 	struct VbWait wait;
+	struct Jit* jit;                // the recompiler, or NULL where there is none
 	uint8_t* rom;                   // the machine's own copy
 	uint32_t romSize;               // a power of two: the cartridge repeats through its 16 MB
 	int32_t limit;                  // the clock when something is due next
