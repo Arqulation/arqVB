@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "libretro.h"
 #include "files.h"
+#include "link.h"
+#include "linkmode.h"
 #include "options.h"
+#include "pair.h"
 #include "patch.h"
 #if ARQ_VB_GPU
 #include "gpu/gpu.h"
@@ -32,7 +35,7 @@ static retro_log_printf_t log_cb;
 
 static struct Vb vb;
 static uint32_t romCrc;
-static uint32_t video[LOOK_WIDEST * LOOK_HIGHEST];
+static uint32_t video[LOOK_WIDEST * LOOK_HIGHEST], both[LOOK_WIDEST * LOOK_HIGHEST * 2];
 
 // What the two pictures are shown as
 enum View { LEFT, RIGHT, GLASSES, SIDE_BY_SIDE, SQUEEZED, CROSS_EYED, TOP_AND_BOTTOM, LINES, COLUMNS, CYBERSCOPE };
@@ -42,6 +45,8 @@ static int scale = 1; // of the picture the GPU draws
 static bool faceButtons; // the second D-pad is the face buttons, and A and B the shoulders
 static bool opposites; // both ways of a D-pad at once get through
 static bool blends; // each picture with the one before
+static enum Screens { SCREENS_SIDE, SCREENS_STACKED, SCREENS_FIRST, SCREENS_SECOND } screens; // with two consoles
+static bool rumbles;
 static int narrow; // how much of the other side each side of the sound has, in quarters
 
 // The keys, categories and order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator
@@ -126,6 +131,25 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input",
 		{ { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } },
 		"disabled" },
+	{ "arq_vb_rumble", "Rumble Pack", NULL,
+		"Plugs in the Rumble Pack that some homebrew games use. The original games don't know it, and it isn't there with Link "
+		"Mode on.",
+		NULL, "input",
+		{ { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } },
+		"disabled" },
+	{ "arq_vb_link_mode", "Link Mode", NULL,
+		"Two consoles joined by the link cable, for games that two play. Together: both are here, player 2 on the second "
+		"controller. For play over a network each player needs this on, in RetroArch's netplay. The picture is the Software "
+		"renderer's. Applies when a game next starts.",
+		NULL, "link",
+		{ { "off", "Off" }, { "together", "Together" }, { NULL, NULL } },
+		"off" },
+	{ "arq_vb_link_screens", "Screen Layout", NULL,
+		"Which of the two consoles' pictures show with Link Mode on. The sound is the first one shown's.",
+		NULL, "link",
+		{ { "side", "Side by Side" }, { "stacked", "Top and Bottom" }, { "player1", "Player 1 Only" }, { "player2", "Player 2 Only" },
+			{ NULL, NULL } },
+		"side" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
@@ -134,6 +158,7 @@ static struct retro_core_option_v2_category categories[] = {
 	{ "video", "Video", "How the two eyes' pictures are shown, and their colour." },
 	{ "audio", "Audio", "The sound." },
 	{ "input", "Input", "Where the pad's second D-pad is." },
+	{ "link", "Link", "Two consoles joined by the link cable." },
 	{ NULL, NULL, NULL },
 };
 
@@ -151,6 +176,7 @@ static bool showOptions(void) {
 	showOption("arq_vb_glasses", glasses);
 	showOption("arq_vb_colour", !glasses);
 	showOption("arq_vb_apart", both);
+	showOption("arq_vb_link_screens", arqPairRunning());
 #if ARQ_VB_GPU
 	bool const software = optionIs(environ_cb, "arq_vb_renderer", "Software");
 	showOption("arq_vb_resolution", !software);
@@ -166,7 +192,7 @@ void retro_set_environment(retro_environment_t cb) {
 		{ "Pad", RETRO_DEVICE_JOYPAD },
 	};
 	static const struct retro_controller_info info[] = {
-		{ pads, 1 }, { NULL, 0 },
+		{ pads, 1 }, { pads, 1 }, { NULL, 0 },
 	};
 	cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*) info);
 	optionsGive(cb, &options);
@@ -223,6 +249,11 @@ static struct retro_game_geometry geometry(void) {
 	// Only what's shown next to each other is twice as wide as one picture
 	float const aspect = look.layout == LOOK_BESIDE && !squeezed ? 2.0f * VB_WIDTH / VB_HEIGHT :
 		look.layout == LOOK_TURNED ? (float) width / (float) height : (float) VB_WIDTH / VB_HEIGHT;
+	if (arqPairRunning()) {
+		bool const side = screens == SCREENS_SIDE, stacked = screens == SCREENS_STACKED;
+		return (struct retro_game_geometry) { (unsigned) width << side, (unsigned) height << stacked, LOOK_WIDEST * 2, LOOK_HIGHEST * 2,
+			side ? aspect * 2 : stacked ? aspect / 2 : aspect };
+	}
 	return (struct retro_game_geometry) { (unsigned) width * s, (unsigned) height * s, LOOK_WIDEST * s, LOOK_HIGHEST * s, aspect };
 }
 
@@ -241,6 +272,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 void retro_reset(void) {
 	vb.slowMirrors = optionIs(environ_cb, "arq_vb_mirrors", "enabled");
 	vbReset(&vb);
+	arqPairReset();
 }
 
 struct Button {
@@ -280,16 +312,18 @@ static const struct Button buttons[2][BUTTONS] = {
 };
 
 static void describeInputs(void) {
-	static struct retro_input_descriptor descriptors[BUTTONS + 3];
+	static struct retro_input_descriptor descriptors[2 * (BUTTONS + 2) + 1];
 	int n = 0;
-	for (int i = 0; i < BUTTONS && buttons[faceButtons][i].button; i++) {
-		const struct Button* const b = &buttons[faceButtons][i];
-		descriptors[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_JOYPAD, 0, b->id, b->name };
+	for (unsigned port = 0; port < (arqPairRunning() ? 2 : 1); port++) {
+		for (int i = 0; i < BUTTONS && buttons[faceButtons][i].button; i++) {
+			const struct Button* const b = &buttons[faceButtons][i];
+			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, b->id, b->name };
+		}
+		descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
+			RETRO_DEVICE_ID_ANALOG_X, "Right D-Pad Left and Right" };
+		descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
+			RETRO_DEVICE_ID_ANALOG_Y, "Right D-Pad Up and Down" };
 	}
-	descriptors[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
-		RETRO_DEVICE_ID_ANALOG_X, "Right D-Pad Left and Right" };
-	descriptors[n++] = (struct retro_input_descriptor) { 0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
-		RETRO_DEVICE_ID_ANALOG_Y, "Right D-Pad Up and Down" };
 	descriptors[n] = (struct retro_input_descriptor) { 0 };
 	environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descriptors);
 }
@@ -399,6 +433,11 @@ static void readOptions(void) {
 	const char* const depth = optionValue(environ_cb, "arq_vb_depth");
 	int const percent = depth ? atoi(depth) : 100;
 	look.depth = percent < 0 || percent > 100 || look.layout == LOOK_ONE ? LOOK_DEPTH : percent * LOOK_DEPTH / 100;
+	static const struct OptionChoice layoutsOfTwo[] = {
+		{ "side", SCREENS_SIDE }, { "stacked", SCREENS_STACKED }, { "player1", SCREENS_FIRST }, { "player2", SCREENS_SECOND },
+	};
+	screens = (enum Screens) optionChoice(environ_cb, "arq_vb_link_screens", layoutsOfTwo, 4, SCREENS_SIDE);
+	rumbles = optionIs(environ_cb, "arq_vb_rumble", "enabled");
 	lookReady(&look);
 	const char* const stereo = optionValue(environ_cb, "arq_vb_stereo");
 	int const width = stereo ? atoi(stereo) : 100;
@@ -414,6 +453,7 @@ static void changeOptions(void) {
 		return;
 	}
 	optionsForget();
+	arqPairOptionsChanged();
 	struct retro_game_geometry const was = geometry();
 	bool const face = faceButtons;
 	readOptions();
@@ -464,17 +504,53 @@ static void showPicture(void) {
 	int width, height;
 	lookSize(&look, &width, &height);
 	lookDraw(&look, blends ? mixed : vb.picture, video);
+	unsigned farWidth, farHeight;
+	const uint32_t* const far = arqPairRunning() ? arqPairPicture(&farWidth, &farHeight) : NULL;
+	if (far && screens != SCREENS_FIRST && farWidth == (unsigned) width && farHeight == (unsigned) height) {
+		if (screens == SCREENS_SECOND) {
+			video_cb(far, farWidth, farHeight, farWidth * sizeof *far);
+			return;
+		}
+		bool const side = screens == SCREENS_SIDE;
+		int const wide = width << side;
+		uint32_t* const second = both + (side ? width : width * height);
+		for (int y = 0; y < height; y++) {
+			memcpy(both + y * wide, video + y * width, (size_t) width * sizeof *video);
+			memcpy(second + y * wide, far + y * width, (size_t) width * sizeof *video);
+		}
+		video_cb(both, (unsigned) wide, (unsigned) (side ? height : height * 2), (size_t) wide * sizeof *both);
+		return;
+	}
 	video_cb(video, (unsigned) width, (unsigned) height, (size_t) width * sizeof *video);
 }
 
 // Each side with some of the other's
 static void showSound(void) {
+	size_t frames;
+	const int16_t* const far = arqPairRunning() && screens == SCREENS_SECOND ? arqPairSound(&frames) : NULL;
+	if (far) {
+		audio_batch_cb(far, frames);
+		return;
+	}
 	for (unsigned i = 0; narrow && i < vb.samples; i++) {
 		int const l = vb.sound[i][0], r = vb.sound[i][1];
 		vb.sound[i][0] = (int16_t) ((l * (8 - narrow) + r * narrow) / 8);
 		vb.sound[i][1] = (int16_t) ((r * (8 - narrow) + l * narrow) / 8);
 	}
 	audio_batch_cb(*vb.sound, vb.samples);
+}
+
+static void showRumble(void) {
+	static struct retro_rumble_interface motors;
+	static unsigned was[2];
+	unsigned now[2] = { 0, 0 };
+	now[0] = rumbles && !arqPairRunning() ? vbRumble(&vb, &now[1]) : 0;
+	now[1] = now[0] ? now[1] : 0;
+	if ((now[0] == was[0] && now[1] == was[1]) || (!motors.set_rumble_state && !environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &motors))) {
+		return;
+	}
+	motors.set_rumble_state(0, RETRO_RUMBLE_STRONG, (uint16_t) (was[0] = now[0]));
+	motors.set_rumble_state(0, RETRO_RUMBLE_WEAK, (uint16_t) (was[1] = now[1]));
 }
 
 // Cheats: what each puts in memory, every frame
@@ -508,9 +584,15 @@ void retro_run(void) {
 	for (int i = 0; i < cheatCount; i++) {
 		vbPoke(&vb, cheats[i].at, cheats[i].value, cheats[i].size);
 	}
-	vbRun(&vb, readPad());
+	uint16_t const pad = readPad();
+	arqCableFrameBegin();
+	linkFrame(input_state_cb);
+	vbRun(&vb, pad);
+	arqCableFrameEnd();
+	arqPairFrameEnd();
 	showPicture();
 	showSound();
+	showRumble();
 }
 
 // The first game in an archive, for the caller to free
@@ -528,6 +610,10 @@ static uint8_t* unpack(const char* archive, size_t* size) {
 	}
 	*size = data && length > 0 ? (size_t) length : 0;
 	return data;
+}
+
+struct Vb* linkConsole(void) {
+	return &vb;
 }
 
 static bool loadCartridge(const struct retro_game_info* game, const char** why) {
@@ -578,8 +664,18 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	romCrc = (uint32_t) crc32(0, vb.rom, vb.romSize);
 	readOptions();
+	if (optionIs(environ_cb, "arq_vb_link_mode", "together")) {
+		const char* saves = NULL;
+		char error[256];
+		environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves);
+		if (!linkStart(environ_cb, game, saves, error, sizeof error)) {
+			arqLoadError(environ_cb, log_cb, "arqVB", "Link Mode is off: %s.", error);
+		}
+	}
 #if ARQ_VB_GPU
-	startRenderer();
+	if (!arqPairRunning()) {
+		startRenderer();
+	}
 #endif
 	describeInputs();
 	describeMemory();
@@ -595,6 +691,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	cheatCount = 0;
+	linkStop();
 	vbFree(&vb);
 }
 
@@ -614,29 +711,30 @@ static void stateHeader(uint32_t header[4]) {
 }
 
 size_t retro_serialize_size(void) {
-	return vb.rom ? 16 + sizeof vb.s : 0;
+	return vb.rom ? 16 + sizeof vb.s + arqPairStateSize() : 0;
 }
 
 bool retro_serialize(void* data, size_t size) {
-	if (!vb.rom || size < 16 + sizeof vb.s) {
+	if (!vb.rom || size < retro_serialize_size()) {
 		return false;
 	}
 	uint32_t header[4];
 	stateHeader(header);
 	memcpy(data, header, 16);
 	memcpy((uint8_t*) data + 16, &vb.s, sizeof vb.s);
-	return true;
+	return !arqPairRunning() || arqPairSave((uint8_t*) data + 16 + sizeof vb.s);
 }
 
 bool retro_unserialize(const void* data, size_t size) {
 	uint32_t header[4];
 	stateHeader(header);
-	if (!vb.rom || size < 16 + sizeof vb.s || memcmp(data, header, 16)) {
+	if (!vb.rom || size < retro_serialize_size() || memcmp(data, header, 16)) {
 		return false;
 	}
 	memcpy(&vb.s, (const uint8_t*) data + 16, sizeof vb.s);
 	vbLoaded(&vb);
-	return true;
+	size_t const own = 16 + sizeof vb.s;
+	return !arqPairRunning() || arqPairLoad((const uint8_t*) data + own, size - own);
 }
 
 void* retro_get_memory_data(unsigned id) {

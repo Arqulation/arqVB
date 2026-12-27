@@ -422,7 +422,7 @@ void vbReset(struct Vb* vb) {
 	vipReset(vb);
 	vsuReset(vb);
 	s->pad = VB_PAD_SIGNATURE;
-	s->unused = 0;
+	rumbleReset(&s->rumble);
 	vbLines(vb);
 	memset(s->wram, 0, sizeof s->wram);
 	memset(s->vip, 0, sizeof s->vip);
@@ -507,7 +507,6 @@ void vbLoaded(struct Vb* vb) {
 	vipLoaded(vb);
 	vsuLoaded(vb);
 	s->pad = (uint16_t) ((s->pad & ~VB_PAD_BATTERY) | VB_PAD_SIGNATURE);
-	s->unused = 0;
 	vbLines(vb);
 	if (vb->scenes) {
 		// The drawing under way goes on from memory it wasn't begun with

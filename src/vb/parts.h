@@ -5,6 +5,8 @@
 
 #include "vb/vb.h"
 
+#include "cable.h"
+
 #include <string.h>
 
 // What the machine's files share. Every time in the state is in the processor's clocks from the start of
@@ -48,6 +50,11 @@ void vsuLoaded(struct Vb*);
 #ifdef VB_TRACE
 void VB_TRACE(struct Vb*); // before each instruction
 #endif
+
+void rumbleByte(struct VbRumble*, uint8_t);
+void rumbleFrame(struct VbRumble*);
+void rumbleReset(struct VbRumble*);
+void rumbleLoaded(struct VbRumble*);
 
 static inline void lessFrame(int32_t* time) {
 	*time -= *time == VB_NEVER ? 0 : VB_FRAME;

@@ -12,6 +12,7 @@ enum {
 	TICK = 400,             // 20 us
 	PAD_READ = 10240,       // 16 buttons at 31.25 kHz
 	LINK_BYTE = 3200,       // 8 bits at 50 kHz
+	LINK_LOOK = 400,        // how often to look at the cable
 
 	TCR_ENABLE = 0x01, TCR_CLEAR = 0x04, TCR_INTERRUPT = 0x08, TCR_FAST = 0x10,
 	SCR_ABORT = 0x01, SCR_HARDWARE = 0x04, SCR_CLOCK = 0x10, SCR_LATCH = 0x20, SCR_INHIBIT = 0x80,
@@ -26,6 +27,8 @@ void portsReset(struct Vb* vb) {
 	p->padAt = p->linkAt = VB_NEVER;
 	p->counter = 0xFFFF;
 	p->ccsr = CCSR_WRITE | CCSR_SIGNAL | CCSR_LEVEL | CCSR_INHIBIT | CCSR_SAMPLE;
+	p->farLines = CCSR_WRITE | CCSR_SIGNAL;
+	p->lookAt = vb->cable ? LINK_LOOK : VB_NEVER;
 }
 
 // The timer's counter came to 0 from something else
@@ -102,29 +105,88 @@ static void padControl(struct VbPorts* p, uint8_t v, uint16_t pad, int32_t now) 
 	}
 }
 
-// With no other console, its bits read as 0. (They're undefined.)
-static void linkDone(struct VbPorts* p) {
+// The link port. The console with the clock sends its byte as it starts, and one that waits for a clock answers with its own,
+// which is there by the last bit: each has the other's when the transfer ends, at the same time. A cable is looked at
+// often enough for that: what's sent is there VB_CABLE_AHEAD later, and seen by LINK_LOOK after that.
+
+static uint64_t linkTick(const struct VbPorts* p, int32_t clock) {
+	return (uint64_t) p->frames * VB_FRAME + (uint64_t) clock;
+}
+
+static void linkSend(struct Vb* vb, int32_t now, uint64_t arrive, unsigned kind, uint8_t value) {
+	struct ArqCableEvent const e = { arrive, (uint8_t) kind, value, 0 };
+	vb->cable->send(vb->cable->context, linkTick(&vb->s.ports, now), &e);
+}
+
+static void linkLook(struct Vb* vb, int32_t now) {
+	struct VbPorts* const p = &vb->s.ports;
+	struct ArqCableEvent e;
+	vb->cable->progress(vb->cable->context, linkTick(p, now));
+	while (vb->cable->receive(vb->cable->context, linkTick(p, now), true, &e)) {
+		if (e.kind == ARQ_CABLE_LINE) {
+			p->farLines = e.value & (CCSR_WRITE | CCSR_SIGNAL);
+		} else if (e.kind == ARQ_CABLE_OWN) {
+			p->farByte = e.value;
+			p->farCame = true;
+		} else if (p->linkWaits) {
+			uint64_t const done = e.arrive - VB_CABLE_AHEAD + LINK_BYTE, frame = linkTick(p, 0);
+			p->linkWaits = false;
+			p->farByte = e.value;
+			p->farCame = true;
+			p->linkAt = done > linkTick(p, now) && done - frame < 2 * VB_FRAME ? (int32_t) (done - frame) : now + 1;
+			linkSend(vb, now, done, ARQ_CABLE_OWN, p->sending);
+		}
+	}
+}
+
+// With no other console, its bits read as 0 (they're undefined) and its lines are like this one's
+static void linkDone(struct Vb* vb) {
+	struct VbPorts* const p = &vb->s.ports;
+	if (vb->cable) {
+		linkLook(vb, p->linkAt);
+	} else {
+		rumbleByte(&vb->s.rumble, p->sending);
+	}
 	p->linkAt = VB_NEVER;
-	p->cdrr = 0;
+	p->cdrr = p->farCame ? p->farByte : 0;
+	p->farCame = false;
 	if (!(p->ccr & CCR_INHIBIT)) {
 		p->linkLine = true;
 	}
-	bool const signal = (p->ccsr & CCSR_SIGNAL) && (p->ccsr & CCSR_WRITE);
+	uint8_t const lines = p->ccsr & (vb->cable ? p->farLines : 0xFF);
+	bool const signal = (lines & CCSR_SIGNAL) && (lines & CCSR_WRITE);
 	p->ccsr = (uint8_t) ((p->ccsr & ~CCSR_SAMPLE) | (signal ? CCSR_SAMPLE : 0));
 	if (!(p->ccsr & CCSR_INHIBIT) && signal == !!(p->ccsr & CCSR_LEVEL)) {
 		p->signalLine = true;
 	}
 }
 
-static void linkControl(struct VbPorts* p, uint8_t v, int32_t now) {
+static void linkControl(struct Vb* vb, uint8_t v, int32_t now) {
+	struct VbPorts* const p = &vb->s.ports;
 	if (v & CCR_INHIBIT) {
 		p->linkLine = false;
 	}
 	p->ccr = v & (CCR_INHIBIT | CCR_EXTERNAL);
-	p->linkWaits |= (v & CCR_START) && p->linkAt == VB_NEVER;
+	if ((v & CCR_START) && p->linkAt == VB_NEVER && !p->linkWaits) {
+		p->linkWaits = true;
+		p->farCame = false;
+		p->sending = p->cdtr;
+	}
 	if (p->linkWaits && !(v & CCR_EXTERNAL)) {
 		p->linkWaits = false;
 		p->linkAt = now + LINK_BYTE;
+		if (vb->cable) {
+			linkSend(vb, now, linkTick(p, now) + VB_CABLE_AHEAD, ARQ_CABLE_BYTE, p->sending);
+		}
+	}
+}
+
+void vbSetCable(struct Vb* vb, const struct ArqCable* cable) {
+	vb->cable = cable;
+	vb->s.ports.farLines = CCSR_WRITE | CCSR_SIGNAL;
+	vb->s.ports.lookAt = cable ? vb->s.cpu.clock : VB_NEVER;
+	if (vb->rom) {
+		vbLines(vb);
 	}
 }
 
@@ -147,7 +209,7 @@ uint32_t portsRead(struct Vb* vb, uint32_t a) {
 	}
 	switch (a & 0x3F) {
 	case CCR: return 0x6D | p->ccr | (p->linkWaits || p->linkAt != VB_NEVER ? 2 : 0);
-	case CCSR: return 0x60 | p->ccsr | (p->ccsr & CCSR_WRITE ? 1 : 0);
+	case CCSR: return 0x60 | p->ccsr | (p->ccsr & (vb->cable ? p->farLines : 0xFF) & CCSR_WRITE ? 1 : 0);
 	case CDTR: return p->cdtr;
 	case CDRR: return p->cdrr;
 	case SDLR: return p->sdr & 0xFF;
@@ -166,12 +228,15 @@ void portsWrite(struct Vb* vb, uint32_t a, uint8_t v) {
 	int32_t const now = vb->s.cpu.clock;
 	portsRun(vb, now); // the ticks while the timer was off
 	switch (a & 0x3F) {
-	case CCR: linkControl(p, v, now); break;
+	case CCR: linkControl(vb, v, now); break;
 	case CCSR:
 		if (v & CCSR_INHIBIT) {
 			p->signalLine = false;
 		}
 		p->ccsr = (uint8_t) ((p->ccsr & CCSR_SAMPLE) | (v & (CCSR_INHIBIT | CCSR_LEVEL | CCSR_SIGNAL | CCSR_WRITE)));
+		if (vb->cable) {
+			linkSend(vb, now, linkTick(p, now) + VB_CABLE_AHEAD, ARQ_CABLE_LINE, p->ccsr & (CCSR_SIGNAL | CCSR_WRITE));
+		}
 		break;
 	case CDTR: p->cdtr = v; break;
 	case TLR: timerReload(p, (uint16_t) ((p->reload & 0xFF00) | v), now); break;
@@ -190,8 +255,13 @@ void portsRun(struct Vb* vb, int32_t now) {
 	if (p->padAt <= now) {
 		padDone(p, vb->s.pad);
 	}
-	if (p->linkAt <= now) {
-		linkDone(p);
+	while (p->linkAt <= now || p->lookAt <= now) {
+		if (p->linkAt <= p->lookAt) {
+			linkDone(vb);
+		} else {
+			linkLook(vb, p->lookAt);
+			p->lookAt += LINK_LOOK;
+		}
 	}
 }
 
@@ -210,7 +280,8 @@ int32_t portsNext(const struct Vb* vb) {
 	const struct VbPorts* const p = &vb->s.ports;
 	int32_t next = timerNext(p);
 	next = p->padAt < next ? p->padAt : next;
-	return p->linkAt < next ? p->linkAt : next;
+	next = p->linkAt < next ? p->linkAt : next;
+	return p->lookAt < next ? p->lookAt : next;
 }
 
 void portsFrame(struct Vb* vb) {
@@ -218,6 +289,9 @@ void portsFrame(struct Vb* vb) {
 	lessFrame(&p->tickAt);
 	lessFrame(&p->padAt);
 	lessFrame(&p->linkAt);
+	lessFrame(&p->lookAt);
+	p->frames++;
+	rumbleFrame(&vb->s.rumble);
 }
 
 void portsLoaded(struct Vb* vb) {
@@ -225,6 +299,11 @@ void portsLoaded(struct Vb* vb) {
 	timeLoaded(&p->tickAt, TICK);
 	timeLoaded(&p->padAt, PAD_READ);
 	timeLoaded(&p->linkAt, LINK_BYTE);
+	timeLoaded(&p->lookAt, LINK_LOOK);
+	p->lookAt = !vb->cable ? VB_NEVER : p->lookAt == VB_NEVER ? 0 : p->lookAt;
+	p->farLines &= CCSR_WRITE | CCSR_SIGNAL;
+	boolLoaded(&p->farCame);
+	rumbleLoaded(&vb->s.rumble);
 	p->tickAt = p->tickAt == VB_NEVER ? VB_FRAME : p->tickAt;
 	p->tick %= 5;
 	p->shifted = p->shifted > 16 ? 16 : p->shifted;

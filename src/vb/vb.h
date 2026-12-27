@@ -35,10 +35,14 @@ enum {
 	VB_PAD_START = 0x1000, VB_PAD_SELECT = 0x2000, VB_PAD_RIGHT_LEFT = 0x4000, VB_PAD_RIGHT_DOWN = 0x8000,
 };
 
+struct ArqCable;
+
 // The timer, the pad's port, the link port and the wait controller (ports.c)
 struct VbPorts {
 	int32_t tickAt;                 // when the timer's 20 us tick comes
 	int32_t padAt, linkAt;          // when the read or the transfer under way is done
+	int32_t lookAt;                 // when to look at what the other console sent
+	uint32_t frames;                // since the start, for the cable's time
 	uint16_t counter, reload;
 	uint16_t sdr;                   // the pad's word, as last read
 	uint16_t shift;                 // the pad's own register, and how many of it a program has clocked
@@ -48,7 +52,21 @@ struct VbPorts {
 	bool zero;                      // Z-Stat
 	bool timerLine, padLine, linkLine, signalLine;
 	bool linkWaits;                 // for a clock from the other console
+	bool farCame;                   // the other console's byte for this transfer
+	uint8_t farByte, farLines;      // it, and the other's CC-Wr and CC-Sig as CCSR has them
+	uint8_t sending;                // this console's
 	uint8_t unused[2];
+};
+
+enum { VB_CHAINS = 5, VB_CHAIN = 8 };
+
+// A Rumble Pack on the link port (rumble.c)
+struct VbRumble {
+	uint8_t effects[VB_CHAINS][VB_CHAIN], times[VB_CHAINS][VB_CHAIN];
+	uint8_t writing, number, written; // what the bytes that come next are for
+	uint8_t last;                   // what was last played
+	uint8_t chain, at, played;      // the chain being played, plus 1
+	uint8_t left, percent, speed;   // of the effect being played: display frames, strength, the motor's speed
 };
 
 // The VIP's registers and where its two procedures are (vip.c)
@@ -121,8 +139,8 @@ struct VbState {
 	struct VbPorts ports;
 	struct VbVip vipRegs;
 	struct VbVsu vsu;
+	struct VbRumble rumble;
 	uint16_t pad;
-	uint16_t unused;
 	uint8_t wram[VB_WRAM];
 	uint8_t sram[VB_SRAM];
 	uint8_t vip[VB_VIP];
@@ -185,6 +203,7 @@ struct Vb {
 	struct Jit* jit;                // the recompiler, or NULL where there is none
 	uint8_t* rom;                   // the machine's own copy
 	uint32_t romSize;               // a power of two: the cartridge repeats through its 16 MB
+	const struct ArqCable* cable;   // to another console, or NULL (vbSetCable)
 	bool slowMirrors;               // they take their time to settle after a reset
 	int32_t limit;                  // the clock when something is due next
 	uint8_t picture[VB_EYES][VB_HEIGHT][VB_WIDTH];  // the brightness of each dot
@@ -202,6 +221,11 @@ void vbRun(struct Vb*, uint16_t pad);
 uint8_t vbPeek(const struct Vb*, uint32_t address);
 // Puts 1, 2 or 4 bytes in memory between frames, for a cheat. Ports and the ROM stay as they are.
 void vbPoke(struct Vb*, uint32_t address, uint32_t value, unsigned size);
+// Plugs the link port into another console, or into nothing (NULL). Its ticks are the processor's clocks.
+void vbSetCable(struct Vb*, const struct ArqCable*);
+enum { VB_CABLE_AHEAD = 1400 };     // clocks what's sent takes at the least
+// How hard the Rumble Pack's motor turns, to FFFF: as a slow motor, and a fast one's share
+unsigned vbRumble(const struct Vb*, unsigned* fast);
 // After a state is put in s: brings what a crafted one could have wrong into range.
 void vbLoaded(struct Vb*);
 // One instruction and nothing else of the machine, for measuring its clocks
