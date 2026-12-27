@@ -130,18 +130,21 @@ void screenFrame(void) {
 	}
 }
 
-bool screenDraw(const struct Vb* vb, const struct GpuView* view, int scale, retro_video_refresh_t video_cb) {
+bool screenDraw(const struct Vb* vb, const struct VbLook* look, int scale, retro_video_refresh_t video_cb) {
 	if (!gpu || hw.context_type == RETRO_HW_CONTEXT_NONE) {
 		return false;
 	}
 	bool const vulkan = hw.context_type == RETRO_HW_CONTEXT_VULKAN;
-	int const width = VB_WIDTH * scale * (view->over ? 1 : view->parts), height = VB_HEIGHT * scale;
+	int width, height;
+	lookSize(look, &width, &height);
+	width *= scale;
+	height *= scale;
 	GfxTexture* const target = vulkan ? gfxVkPicture(device, width, height, GFX_FORMAT_RGBA8)
 		: gfxGlScreen(device, (unsigned) hw.get_current_framebuffer(), width, height);
 	if (!target) {
 		return false;
 	}
-	gpuDraw(gpu, vb, view, target, scale);
+	gpuDraw(gpu, vb, look, target, scale);
 	if (vulkan) {
 		gfxVkShow(device, target);
 	} else {

@@ -339,6 +339,13 @@ uint8_t vbPeek(const struct Vb* vb, uint32_t address) {
 	return (uint8_t) load((struct Vb*) vb, address, 1);
 }
 
+void vbPoke(struct Vb* vb, uint32_t address, uint32_t value, unsigned size) {
+	address &= ~(size - 1);
+	if (at(vb, address, true)) {
+		store(vb, address, value, size);
+	}
+}
+
 void vbLines(struct Vb* vb) {
 	const struct VbPorts* const p = &vb->s.ports;
 	const struct VbVip* const v = &vb->s.vipRegs;
@@ -366,18 +373,27 @@ bool vbKeepScenes(struct Vb* vb, bool on) {
 
 bool vbLoad(struct Vb* vb, const uint8_t* rom, size_t size, const char** why) {
 	vbFree(vb);
-	// The vectors are at the end of the 16 MB, so where a file of another size would sit isn't known
-	if (size < VB_ROM_LEAST || size > VB_ROM_MOST || (size & (size - 1))) {
-		*why = "its size isn't a cartridge's (a power of two, 16 MB at most)";
+	if (size < VB_ROM_LEAST || size > VB_ROM_MOST) {
+		*why = "its size isn't a cartridge's (16 MB at most)";
 		return false;
 	}
-	vb->rom = malloc(size);
+	size_t whole = VB_ROM_LEAST;
+	while (whole < size) {
+		whole *= 2;
+	}
+	vb->rom = malloc(whole);
 	if (!vb->rom) {
 		*why = "there isn't enough memory";
 		return false;
 	}
 	memcpy(vb->rom, rom, size);
-	vb->romSize = (uint32_t) size;
+	if (size < whole) {
+		// A file cut short: the program is at its start, and the vectors at its end belong at the cartridge's
+		enum { VECTORS = 0x220 };
+		memset(vb->rom + size, 0xFF, whole - size);
+		memcpy(vb->rom + whole - VECTORS, rom + size - VECTORS, VECTORS);
+	}
+	vb->romSize = (uint32_t) whole;
 	memset(vb->s.sram, 0, sizeof vb->s.sram);
 	vbReset(vb);
 #if VB_JIT

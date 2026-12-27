@@ -10,7 +10,7 @@
 // The frontend's OpenGL context or Vulkan device, with the GPU renderer (src/gpu) on it
 
 struct Vb;
-struct GpuView;
+struct VbLook;
 
 enum Renderer { SOFTWARE, OPENGL, VULKAN };
 
@@ -19,4 +19,4 @@ bool screenAsk(retro_environment_t environ_cb, retro_log_printf_t log_cb, enum R
 // Before a frame is drawn: the frontend has used the context since the last
 void screenFrame(void);
 // Draws the picture into the frontend's own, at scale times its size. False if there's no GPU renderer now.
-bool screenDraw(const struct Vb* vb, const struct GpuView* view, int scale, retro_video_refresh_t video_cb);
+bool screenDraw(const struct Vb* vb, const struct VbLook* look, int scale, retro_video_refresh_t video_cb);

@@ -93,13 +93,13 @@ static void picture(const void* data, unsigned width, unsigned height, size_t pi
 	check(pitch == width * 4, "the pitch", (unsigned) pitch, width * 4);
 }
 
-static void look(const char* view, const char* glasses, const char* colour, unsigned width, uint32_t first, uint32_t last) {
+static void show(const char* view, const char* glasses, const char* colour, unsigned width, unsigned height, uint32_t first, uint32_t last) {
 	choose(view, glasses, colour, "stick");
 	// The left eye is full on, the right one at 0x80
 	memset(vb.picture[0], 0xFF, sizeof vb.picture[0]);
 	memset(vb.picture[1], 0x80, sizeof vb.picture[1]);
 	showPicture();
-	check(shownWidth == width && shownHeight == VB_HEIGHT, view, shownWidth, width);
+	check(shownWidth == width && shownHeight == height, view, shownWidth, width);
 	check(shown[0] == first, view, shown[0], first);
 	check(shown[shownWidth * shownHeight - 1] == last, glasses, shown[shownWidth * shownHeight - 1], last);
 	struct retro_system_av_info info;
@@ -118,20 +118,39 @@ int main(void) {
 	pads("buttons", (const uint16_t[16]) { VB_PAD_RIGHT_DOWN, VB_PAD_RIGHT_LEFT, VB_PAD_SELECT, VB_PAD_START, VB_PAD_LEFT_UP,
 		VB_PAD_LEFT_DOWN, VB_PAD_LEFT_LEFT, VB_PAD_LEFT_RIGHT, VB_PAD_RIGHT_RIGHT, VB_PAD_RIGHT_UP, VB_PAD_B, VB_PAD_A, VB_PAD_L,
 		VB_PAD_R, 0, 0 });
-	look("left", "red_cyan", "red", VB_WIDTH, 0xFF0000, 0xFF0000);
-	look("right", "red_cyan", "white", VB_WIDTH, 0x808080, 0x808080);
-	look("glasses", "red_cyan", "white", VB_WIDTH, 0xFF8080, 0xFF8080);
-	look("glasses", "red_blue", "red", VB_WIDTH, 0xFF0080, 0xFF0080);
-	look("glasses", "red_green", "red", VB_WIDTH, 0xFF8000, 0xFF8000);
-	look("glasses", "green_magenta", "red", VB_WIDTH, 0x80FF80, 0x80FF80);
-	look("glasses", "yellow_blue", "red", VB_WIDTH, 0xFFFF80, 0xFFFF80);
+	show("left", "red_cyan", "red", VB_WIDTH, VB_HEIGHT, 0xFF0000, 0xFF0000);
+	show("right", "red_cyan", "white", VB_WIDTH, VB_HEIGHT, 0x808080, 0x808080);
+	show("glasses", "red_cyan", "white", VB_WIDTH, VB_HEIGHT, 0xFF8080, 0xFF8080);
+	show("glasses", "red_blue", "red", VB_WIDTH, VB_HEIGHT, 0xFF0080, 0xFF0080);
+	show("glasses", "red_green", "red", VB_WIDTH, VB_HEIGHT, 0xFF8000, 0xFF8000);
+	show("glasses", "green_magenta", "red", VB_WIDTH, VB_HEIGHT, 0x80FF80, 0x80FF80);
+	show("glasses", "yellow_blue", "red", VB_WIDTH, VB_HEIGHT, 0xFFFF80, 0xFFFF80);
 	check(geometries == 0, "changes of size", geometries, 0);
-	look("side_by_side", "red_cyan", "red", VB_WIDTH * 2, 0xFF0000, 0x800000);
-	look("cross_eyed", "red_cyan", "red", VB_WIDTH * 2, 0x800000, 0xFF0000);
-	look("left", "red_cyan", "green", VB_WIDTH, 0x33FF33, 0x33FF33);
+	show("side_by_side", "red_cyan", "red", VB_WIDTH * 2, VB_HEIGHT, 0xFF0000, 0x800000);
+	show("cross_eyed", "red_cyan", "red", VB_WIDTH * 2, VB_HEIGHT, 0x800000, 0xFF0000);
+	show("left", "red_cyan", "green", VB_WIDTH, VB_HEIGHT, 0x33FF33, 0x33FF33);
 	check(geometries == 2, "changes of size", geometries, 2);
+	show("side_by_side_half", "red_cyan", "red", VB_WIDTH * 2, VB_HEIGHT, 0xFF0000, 0x800000);
+	check(geometry().aspect_ratio < 1.8f, "the squeezed one's shape", 0, 0);
+	show("top_and_bottom", "red_cyan", "fire", VB_WIDTH, VB_HEIGHT * 2, 0xFFF0A0, 0xB53000);
+	show("lines", "red_cyan", "red", VB_WIDTH, VB_HEIGHT * 2, 0xFF0000, 0x800000);
+	check(shown[VB_WIDTH] == 0x800000, "the second line", shown[VB_WIDTH], 0x800000);
+	show("columns", "red_cyan", "red", VB_WIDTH * 2, VB_HEIGHT, 0xFF0000, 0x800000);
+	check(shown[1] == 0x800000, "the second column", shown[1], 0x800000);
+	show("cyberscope", "red_cyan", "red", 512, VB_WIDTH, 0, 0);
+	check(shown[16] == 0xFF0000 && shown[495] == 0x800000 && !shown[240] && !shown[271] && !shown[496], "the CyberScope's", shown[495], 0x800000);
+	show("glasses", "amber_blue", "red", VB_WIDTH, VB_HEIGHT, 0xFFA080, 0xFFA080);
+	// Cheats: what they put where, and what isn't one
+	vb.rom = NULL;
+	retro_cheat_set(0, true, "05000010:63+0600_0:1\n05000021 1234");
+	retro_cheat_set(1, false, "05000000:01");
+	check(cheatCount == 2, "cheats", (unsigned) cheatCount, 2);
+	for (int i = 0; i < cheatCount; i++) {
+		vbPoke(&vb, cheats[i].at, cheats[i].value, cheats[i].size);
+	}
+	check(vb.s.wram[0x10] == 0x63 && vb.s.wram[0x20] == 0x34 && vb.s.wram[0x21] == 0x12, "a cheat's byte", vb.s.wram[0x10], 0x63);
 	// Without options, the console's own red for the left eye
-	look(NULL, NULL, NULL, VB_WIDTH, 0xFF0000, 0xFF0000);
+	show(NULL, NULL, NULL, VB_WIDTH, VB_HEIGHT, 0xFF0000, 0xFF0000);
 	printf(wrong ? "%d wrong\n" : "all passed\n", wrong);
 	return wrong != 0;
 }

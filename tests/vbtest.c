@@ -24,7 +24,10 @@ static void cartridge(void) {
 	static uint8_t rom[0x20000];
 	const char* why = NULL;
 	check(!vbLoad(&vb, rom, 0, &why) && why, "an empty file is refused");
-	check(!vbLoad(&vb, rom, 0x18000, &why), "a size that isn't a power of two is refused");
+	rom[0x17FF0] = 0x77;
+	check(vbLoad(&vb, rom, 0x18000, &why) && vb.romSize == 0x20000 && vbPeek(&vb, 0xFFFFFFF0) == 0x77 && vbPeek(&vb, 0x07017FF0) == 0x77,
+		"a file cut short has its end at the cartridge's end too");
+	rom[0x17FF0] = 0;
 	check(!vbLoad(&vb, rom, VB_ROM_LEAST / 2, &why), "too small is refused");
 	check(!vbLoad(&vb, rom, (size_t) VB_ROM_MOST * 2, &why), "too large is refused");
 	rom[0x1FFFF] = 0x5A;

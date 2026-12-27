@@ -200,6 +200,8 @@ void vbReset(struct Vb*);
 void vbRun(struct Vb*, uint16_t pad);
 // A byte as the processor sees it, with nothing changed by looking.
 uint8_t vbPeek(const struct Vb*, uint32_t address);
+// Puts 1, 2 or 4 bytes in memory between frames, for a cheat. Ports and the ROM stay as they are.
+void vbPoke(struct Vb*, uint32_t address, uint32_t value, unsigned size);
 // After a state is put in s: brings what a crafted one could have wrong into range.
 void vbLoaded(struct Vb*);
 // One instruction and nothing else of the machine, for measuring its clocks

@@ -4,11 +4,12 @@
 #include "libretro.h"
 #include "files.h"
 #include "options.h"
+#include "patch.h"
 #if ARQ_VB_GPU
 #include "gpu/gpu.h"
 #include "screen.h"
 #endif
-#include "vb/vb.h"
+#include "vb/look.h"
 
 #include <file/archive_file.h>
 #include <lists/string_list.h>
@@ -31,16 +32,26 @@ static retro_log_printf_t log_cb;
 
 static struct Vb vb;
 static uint32_t romCrc;
-static uint32_t video[VB_HEIGHT * VB_WIDTH * VB_EYES];
+static uint32_t video[LOOK_WIDEST * LOOK_HIGHEST];
 
 // What the two pictures are shown as
-enum View { LEFT, RIGHT, GLASSES, SIDE_BY_SIDE, CROSS_EYED };
-static enum View view;
+enum View { LEFT, RIGHT, GLASSES, SIDE_BY_SIDE, SQUEEZED, CROSS_EYED, TOP_AND_BOTTOM, LINES, COLUMNS, CYBERSCOPE };
+static struct VbLook look;
+static bool squeezed; // both pictures in the shape of one
 static int scale = 1; // of the picture the GPU draws
 static bool faceButtons; // the second D-pad is the face buttons, and A and B the shoulders
+static bool opposites; // both ways of a D-pad at once get through
+static bool blends; // each picture with the one before
+static int narrow; // how much of the other side each side of the sound has, in quarters
 
 // The keys, categories and order are Arqulators' (docs/OPTIONS.md), the same in every arq emulator
 static struct retro_core_option_v2_definition optionDefinitions[] = {
+	{ "arq_vb_mirrors", "Mirror Start-up", NULL,
+		"The console's mirrors take 4 seconds to get going, and nothing shows until they have. Off: they're steady at once. "
+		"Applies on Restart.",
+		NULL, "system",
+		{ { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } },
+		"disabled" },
 #if ARQ_VB_GPU
 	{ "arq_vb_renderer", "Renderer", NULL,
 		"Software draws the console's own picture. OpenGL and Vulkan draw it again on the GPU, at the Resolution below. "
@@ -58,49 +69,93 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 #endif
 	{ "arq_vb_view", "Picture", NULL,
 		"The console shows each eye its own picture. Left Eye and Right Eye: one of them. 3D Glasses: both in one, "
-		"for glasses with coloured lenses. Side by Side: both, for a viewer that shows each eye its half. "
-		"Cross-Eyed: the two the other way round, to see in 3D by crossing your eyes.",
+		"for glasses with coloured lenses. Side by Side, Top and Bottom and the Interlaced ones: both, for a viewer or a 3D "
+		"screen of that kind. Cross-Eyed: the two the other way round, to see in 3D by crossing your eyes.",
 		NULL, "video",
 		{ { "left", "Left Eye" }, { "right", "Right Eye" }, { "glasses", "3D Glasses" }, { "side_by_side", "Side by Side" },
-			{ "cross_eyed", "Cross-Eyed" }, { NULL, NULL } },
+			{ "side_by_side_half", "Side by Side, Squeezed" }, { "cross_eyed", "Cross-Eyed" }, { "top_and_bottom", "Top and Bottom" },
+			{ "lines", "Interlaced Lines" }, { "columns", "Interlaced Columns" }, { "cyberscope", "CyberScope" }, { NULL, NULL } },
 		"left" },
 	{ "arq_vb_glasses", "3D Glasses' Colours", "Glasses' Colours",
 		"The lenses of your glasses, the left eye's first.",
 		NULL, "video",
 		{ { "red_cyan", "Red and Cyan" }, { "red_blue", "Red and Blue" }, { "red_green", "Red and Green" },
-			{ "green_magenta", "Green and Magenta" }, { "yellow_blue", "Yellow and Blue" }, { NULL, NULL } },
+			{ "green_magenta", "Green and Magenta" }, { "yellow_blue", "Yellow and Blue" }, { "amber_blue", "Amber and Blue" },
+			{ "cyan_red", "Cyan and Red" }, { NULL, NULL } },
 		"red_cyan" },
-	{ "arq_vb_colour", "Colour", NULL,
-		"The colour of the picture. Red is the console's own.",
+	{ "arq_vb_apart", "Eye Spacing", NULL,
+		"Moves the left eye's picture left and the right eye's right by so many dots, or closer together below 0. It moves "
+		"everything nearer or farther at once, to suit your eyes and your screen.",
 		NULL, "video",
-		{ { "red", "Red" }, { "white", "White" }, { "amber", "Amber" }, { "green", "Green" }, { "blue", "Blue" }, { NULL, NULL } },
+		{ { "-16", NULL }, { "-12", NULL }, { "-8", NULL }, { "-6", NULL }, { "-4", NULL }, { "-2", NULL }, { "0", NULL }, { "2", NULL },
+			{ "4", NULL }, { "6", NULL }, { "8", NULL }, { "12", NULL }, { "16", NULL }, { NULL, NULL } },
+		"0" },
+#if ARQ_VB_GPU
+	{ "arq_vb_depth", "3D Depth", NULL,
+		"How far apart near and far things look. Only with OpenGL and Vulkan, and not for pictures a game draws itself.",
+		NULL, "video",
+		{ { "100", "100%" }, { "75", "75%" }, { "50", "50%" }, { "25", "25%" }, { "0", "0% (Flat)" }, { NULL, NULL } },
+		"100" },
+#endif
+	{ "arq_vb_colour", "Colour", NULL,
+		"The colour of the picture. Red is the console's own. The last ones go from one colour to another as the picture gets "
+		"brighter; Custom takes three from colours.txt in the system folder's arqVB folder, dark to bright, as in 552200 "
+		"CC6600 FFEE88.",
+		NULL, "video",
+		{ { "red", "Red" }, { "white", "White" }, { "amber", "Amber" }, { "green", "Green" }, { "blue", "Blue" }, { "fire", "Fire" },
+			{ "forest", "Forest" }, { "ice", "Ice" }, { "sunset", "Sunset" }, { "custom", "Custom" }, { NULL, NULL } },
 		"red" },
+	{ "arq_vb_blend", "Frame Blending", NULL,
+		"Mixes each picture with the one before, for things a game shows every other frame. Only with the Software renderer.",
+		NULL, "video",
+		{ { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } },
+		"disabled" },
+	{ "arq_vb_stereo", "Stereo Width", NULL,
+		"How far apart the left and right of the sound are. Less is easier on headphones.",
+		NULL, "audio",
+		{ { "100", "100%" }, { "75", "75%" }, { "50", "50%" }, { "0", "Mono" }, { NULL, NULL } },
+		"100" },
 	{ "arq_vb_right_pad", "Right D-Pad", NULL,
 		"The console's pad has a second D-pad, on the right. Right Stick: the right stick is it. Face Buttons: the four "
 		"face buttons are it (the right stick too), with B and A on L and R, and the console's L and R on L2 and R2.",
 		NULL, "input",
 		{ { "stick", "Right Stick" }, { "buttons", "Face Buttons" }, { NULL, NULL } },
 		"stick" },
+	{ "arq_vb_opposites", "Opposite Directions", NULL,
+		"Lets left and right, or up and down, be down at once on a D-pad. The console's own can't be, and some games go wrong.",
+		NULL, "input",
+		{ { "disabled", "Off" }, { "enabled", "On" }, { NULL, NULL } },
+		"disabled" },
 	{ NULL, NULL, NULL, NULL, NULL, NULL, { { NULL, NULL } }, NULL },
 };
 
 static struct retro_core_option_v2_category categories[] = {
+	{ "system", "System", "The console itself." },
 	{ "video", "Video", "How the two eyes' pictures are shown, and their colour." },
+	{ "audio", "Audio", "The sound." },
 	{ "input", "Input", "Where the pad's second D-pad is." },
 	{ NULL, NULL, NULL },
 };
 
 static struct retro_core_options_v2 options = { categories, optionDefinitions };
 
-// The glasses' colours show with the glasses, the picture's colour without them
+static void showOption(const char* key, bool visible) {
+	struct retro_core_option_display const d = { key, visible };
+	environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, (void*) &d);
+}
+
+// The glasses' colours show with the glasses, the picture's colour without them, and what's for two pictures with two
 static bool showOptions(void) {
 	bool const glasses = optionIs(environ_cb, "arq_vb_view", "glasses");
-	struct retro_core_option_display lenses = { "arq_vb_glasses", glasses }, colour = { "arq_vb_colour", !glasses };
-	environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &lenses);
-	environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &colour);
+	bool const both = !optionIs(environ_cb, "arq_vb_view", "left") && !optionIs(environ_cb, "arq_vb_view", "right");
+	showOption("arq_vb_glasses", glasses);
+	showOption("arq_vb_colour", !glasses);
+	showOption("arq_vb_apart", both);
 #if ARQ_VB_GPU
-	struct retro_core_option_display resolution = { "arq_vb_resolution", !optionIs(environ_cb, "arq_vb_renderer", "Software") };
-	environ_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &resolution);
+	bool const software = optionIs(environ_cb, "arq_vb_renderer", "Software");
+	showOption("arq_vb_resolution", !software);
+	showOption("arq_vb_depth", !software && both);
+	showOption("arq_vb_blend", software);
 #endif
 	return true;
 }
@@ -162,9 +217,13 @@ void retro_get_system_info(struct retro_system_info* info) {
 }
 
 static struct retro_game_geometry geometry(void) {
-	unsigned const width = view >= SIDE_BY_SIDE ? VB_WIDTH * 2 : VB_WIDTH;
 	unsigned const s = (unsigned) scale;
-	return (struct retro_game_geometry) { width * s, VB_HEIGHT * s, VB_WIDTH * 2 * s, VB_HEIGHT * s, (float) width / VB_HEIGHT };
+	int width, height;
+	lookSize(&look, &width, &height);
+	// Only what's shown next to each other is twice as wide as one picture
+	float const aspect = look.layout == LOOK_BESIDE && !squeezed ? 2.0f * VB_WIDTH / VB_HEIGHT :
+		look.layout == LOOK_TURNED ? (float) width / (float) height : (float) VB_WIDTH / VB_HEIGHT;
+	return (struct retro_game_geometry) { (unsigned) width * s, (unsigned) height * s, LOOK_WIDEST * s, LOOK_HIGHEST * s, aspect };
 }
 
 void retro_get_system_av_info(struct retro_system_av_info* info) {
@@ -180,6 +239,7 @@ void retro_set_controller_port_device(unsigned port, unsigned device) {
 }
 
 void retro_reset(void) {
+	vb.slowMirrors = optionIs(environ_cb, "arq_vb_mirrors", "enabled");
 	vbReset(&vb);
 }
 
@@ -245,45 +305,107 @@ static uint16_t readPad(void) {
 	int const y = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
 	pad |= x < -PUSHED ? VB_PAD_RIGHT_LEFT : x > PUSHED ? VB_PAD_RIGHT_RIGHT : 0;
 	pad |= y < -PUSHED ? VB_PAD_RIGHT_UP : y > PUSHED ? VB_PAD_RIGHT_DOWN : 0;
+	for (int i = 0; i < 4 && !opposites; i++) {
+		static const uint16_t ways[4] = { VB_PAD_LEFT_LEFT | VB_PAD_LEFT_RIGHT, VB_PAD_LEFT_UP | VB_PAD_LEFT_DOWN,
+			VB_PAD_RIGHT_LEFT | VB_PAD_RIGHT_RIGHT, VB_PAD_RIGHT_UP | VB_PAD_RIGHT_DOWN };
+		pad &= (pad & ways[i]) == ways[i] ? (uint16_t) ~ways[i] : 0xFFFF;
+	}
 	return pad;
 }
 
-static uint32_t colours[VB_EYES][256]; // of each brightness: the last is the colour itself
+// The player's own colours, dark to bright
+static bool ownColours(uint32_t stops[3]) {
+	const char* system = NULL;
+	char path[4096], text[256];
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system) || !system ||
+		(size_t) snprintf(path, sizeof path, "%s/arqVB/colours.txt", system) >= sizeof path) {
+		return false;
+	}
+	size_t size;
+	uint8_t* const file = arqReadFile(path, &size);
+	if (!file) {
+		return false;
+	}
+	size = size < sizeof text ? size : sizeof text - 1;
+	memcpy(text, file, size);
+	text[size] = 0;
+	free(file);
+	unsigned c[3];
+	if (sscanf(text, " %*[#]%x %*[#]%x %*[#]%x", c, c + 1, c + 2) != 3 && sscanf(text, "%x %x %x", c, c + 1, c + 2) != 3) {
+		return false;
+	}
+	for (int i = 0; i < 3; i++) {
+		stops[i] = c[i] & 0xFFFFFF;
+	}
+	return true;
+}
 
-static void setColours(int eye, uint32_t full) {
-	for (uint32_t i = 0; i < 256; i++) {
-		uint32_t const r = (full >> 16) * i / 255, g = (full >> 8 & 0xFF) * i / 255, b = (full & 0xFF) * i / 255;
-		colours[eye][i] = r << 16 | g << 8 | b;
+static void plain(uint32_t stops[3], uint32_t full) {
+	for (uint32_t i = 1; i <= 3; i++) {
+		stops[i - 1] = (full >> 16) * i / 3 << 16 | (full >> 8 & 0xFF) * i / 3 << 8 | (full & 0xFF) * i / 3;
 	}
 }
 
 static void readOptions(void) {
 	static const struct OptionChoice views[] = {
-		{ "left", LEFT }, { "right", RIGHT }, { "glasses", GLASSES }, { "side_by_side", SIDE_BY_SIDE }, { "cross_eyed", CROSS_EYED },
+		{ "left", LEFT }, { "right", RIGHT }, { "glasses", GLASSES }, { "side_by_side", SIDE_BY_SIDE }, { "side_by_side_half", SQUEEZED },
+		{ "cross_eyed", CROSS_EYED }, { "top_and_bottom", TOP_AND_BOTTOM }, { "lines", LINES }, { "columns", COLUMNS },
+		{ "cyberscope", CYBERSCOPE },
+	};
+	static const enum VbLayout layouts[] = {
+		LOOK_ONE, LOOK_ONE, LOOK_OVER, LOOK_BESIDE, LOOK_BESIDE, LOOK_BESIDE, LOOK_ABOVE, LOOK_LINES, LOOK_COLUMNS, LOOK_TURNED,
 	};
 	static const struct OptionChoice tints[] = {
 		{ "red", 0xFF0000 }, { "white", 0xFFFFFF }, { "amber", 0xFFB000 }, { "green", 0x33FF33 }, { "blue", 0x4D8CFF },
 	};
-	static const struct OptionChoice lefts[] = {
-		{ "red_cyan", 0xFF0000 }, { "red_blue", 0xFF0000 }, { "red_green", 0xFF0000 }, { "green_magenta", 0x00FF00 },
-		{ "yellow_blue", 0xFFFF00 },
+	static const struct { const char* name; uint32_t stops[3]; } ramps[] = {
+		{ "fire", { 0x7A0000, 0xF06000, 0xFFF0A0 } }, { "forest", { 0x1B4A2A, 0x5F9E3C, 0xDFF5A8 } },
+		{ "ice", { 0x103A7A, 0x3FA0D8, 0xE8FBFF } }, { "sunset", { 0x4A1A6A, 0xD84878, 0xFFD890 } },
 	};
-	static const struct OptionChoice rights[] = {
-		{ "red_cyan", 0x00FFFF }, { "red_blue", 0x0000FF }, { "red_green", 0x00FF00 }, { "green_magenta", 0xFF00FF },
-		{ "yellow_blue", 0x0000FF },
+	static const struct { const char* name; uint32_t eyes[2]; } lenses[] = {
+		{ "red_cyan", { 0xFF0000, 0x00FFFF } }, { "red_blue", { 0xFF0000, 0x0000FF } }, { "red_green", { 0xFF0000, 0x00FF00 } },
+		{ "green_magenta", { 0x00FF00, 0xFF00FF } }, { "yellow_blue", { 0xFFFF00, 0x0000FF } }, { "amber_blue", { 0xFFA000, 0x0000FF } },
+		{ "cyan_red", { 0x00FFFF, 0xFF0000 } },
 	};
-#define CHOICE(key, from, otherwise) optionChoice(environ_cb, key, from, sizeof from / sizeof *from, otherwise)
-	view = (enum View) CHOICE("arq_vb_view", views, LEFT);
+#define COUNT(a) (sizeof a / sizeof *a)
+	enum View const view = (enum View) optionChoice(environ_cb, "arq_vb_view", views, COUNT(views), LEFT);
+	look.layout = layouts[view];
+	squeezed = view == SQUEEZED;
+	look.eye[0] = view == RIGHT || view == CROSS_EYED;
+	look.eye[1] = !look.eye[0];
 	if (view == GLASSES) {
-		setColours(0, (uint32_t) CHOICE("arq_vb_glasses", lefts, 0xFF0000));
-		setColours(1, (uint32_t) CHOICE("arq_vb_glasses", rights, 0x00FFFF));
+		unsigned n = 0;
+		for (unsigned i = 0; i < COUNT(lenses); i++) {
+			n = optionIs(environ_cb, "arq_vb_glasses", lenses[i].name) ? i : n;
+		}
+		plain(look.stops[0], lenses[n].eyes[0]);
+		plain(look.stops[1], lenses[n].eyes[1]);
 	} else {
-		uint32_t const tint = (uint32_t) CHOICE("arq_vb_colour", tints, 0xFF0000);
-		setColours(0, tint);
-		setColours(1, tint);
+		plain(look.stops[0], (uint32_t) optionChoice(environ_cb, "arq_vb_colour", tints, COUNT(tints), 0xFF0000));
+		for (unsigned i = 0; i < COUNT(ramps); i++) {
+			if (optionIs(environ_cb, "arq_vb_colour", ramps[i].name)) {
+				memcpy(look.stops[0], ramps[i].stops, sizeof look.stops[0]);
+			}
+		}
+		if (optionIs(environ_cb, "arq_vb_colour", "custom")) {
+			ownColours(look.stops[0]);
+		}
+		memcpy(look.stops[1], look.stops[0], sizeof look.stops[1]);
 	}
-#undef CHOICE
+#undef COUNT
+	const char* const apart = optionValue(environ_cb, "arq_vb_apart");
+	int const dots = apart ? atoi(apart) : 0;
+	look.apart = look.layout == LOOK_ONE ? 0 : dots < -16 ? -16 : dots > 16 ? 16 : dots;
+	const char* const depth = optionValue(environ_cb, "arq_vb_depth");
+	int const percent = depth ? atoi(depth) : 100;
+	look.depth = percent < 0 || percent > 100 || look.layout == LOOK_ONE ? LOOK_DEPTH : percent * LOOK_DEPTH / 100;
+	lookReady(&look);
+	const char* const stereo = optionValue(environ_cb, "arq_vb_stereo");
+	int const width = stereo ? atoi(stereo) : 100;
+	narrow = width < 0 || width > 100 ? 0 : (100 - width) / 25;
+	blends = optionIs(environ_cb, "arq_vb_blend", "enabled");
 	faceButtons = optionIs(environ_cb, "arq_vb_right_pad", "buttons");
+	opposites = optionIs(environ_cb, "arq_vb_opposites", "enabled");
 }
 
 static void changeOptions(void) {
@@ -292,11 +414,11 @@ static void changeOptions(void) {
 		return;
 	}
 	optionsForget();
-	unsigned const width = geometry().base_width;
+	struct retro_game_geometry const was = geometry();
 	bool const face = faceButtons;
 	readOptions();
-	if (geometry().base_width != width) {
-		struct retro_game_geometry now = geometry();
+	struct retro_game_geometry now = geometry();
+	if (memcmp(&now, &was, sizeof now)) {
 		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &now);
 	}
 	if (faceButtons != face) {
@@ -304,21 +426,7 @@ static void changeOptions(void) {
 	}
 }
 
-static void drawEye(int eye, uint32_t* to, unsigned pitch) {
-	for (int y = 0; y < VB_HEIGHT; y++, to += pitch) {
-		for (int x = 0; x < VB_WIDTH; x++) {
-			to[x] = colours[eye][vb.picture[eye][y][x]];
-		}
-	}
-}
-
 #if ARQ_VB_GPU
-static bool showOnGpu(void) {
-	int const first = view == RIGHT || view == CROSS_EYED;
-	struct GpuView const v = { { first, !first }, view >= GLASSES ? 2 : 1, view == GLASSES, { colours[first][255], colours[!first][255] } };
-	return screenDraw(&vb, &v, scale, video_cb);
-}
-
 static void startRenderer(void) {
 	static const struct OptionChoice renderers[] = { { "Software", SOFTWARE }, { "OpenGL", OPENGL }, { "Vulkan", VULKAN } };
 	enum Renderer const renderer = (enum Renderer) optionChoice(environ_cb, "arq_vb_renderer", renderers, 3, SOFTWARE);
@@ -340,26 +448,55 @@ static void startRenderer(void) {
 
 static void showPicture(void) {
 #if ARQ_VB_GPU
-	if (vb.scenes && showOnGpu()) {
+	if (vb.scenes && screenDraw(&vb, &look, scale, video_cb)) {
 		return;
 	}
 #endif
-	unsigned const width = view >= SIDE_BY_SIDE ? VB_WIDTH * 2 : VB_WIDTH;
-	if (view == GLASSES) {
-		// No two lenses share a colour
-		uint32_t* to = video;
-		for (int y = 0; y < VB_HEIGHT; y++) {
-			for (int x = 0; x < VB_WIDTH; x++) {
-				*to++ = colours[0][vb.picture[0][y][x]] | colours[1][vb.picture[1][y][x]];
-			}
+	static uint8_t before[VB_EYES][VB_HEIGHT][VB_WIDTH], mixed[VB_EYES][VB_HEIGHT][VB_WIDTH];
+	if (blends) {
+		const uint8_t* const now = **vb.picture;
+		uint8_t* const last = **before;
+		for (size_t i = 0; i < sizeof mixed; i++) {
+			(**mixed)[i] = (uint8_t) ((now[i] + last[i] + 1) >> 1);
 		}
-	} else if (view >= SIDE_BY_SIDE) {
-		drawEye(view == CROSS_EYED, video, width);
-		drawEye(view != CROSS_EYED, video + VB_WIDTH, width);
-	} else {
-		drawEye(view == RIGHT, video, width);
+		memcpy(before, vb.picture, sizeof before);
 	}
-	video_cb(video, width, VB_HEIGHT, width * sizeof *video);
+	int width, height;
+	lookSize(&look, &width, &height);
+	lookDraw(&look, blends ? mixed : vb.picture, video);
+	video_cb(video, (unsigned) width, (unsigned) height, (size_t) width * sizeof *video);
+}
+
+// Each side with some of the other's
+static void showSound(void) {
+	for (unsigned i = 0; narrow && i < vb.samples; i++) {
+		int const l = vb.sound[i][0], r = vb.sound[i][1];
+		vb.sound[i][0] = (int16_t) ((l * (8 - narrow) + r * narrow) / 8);
+		vb.sound[i][1] = (int16_t) ((r * (8 - narrow) + l * narrow) / 8);
+	}
+	audio_batch_cb(*vb.sound, vb.samples);
+}
+
+// Cheats: what each puts in memory, every frame
+
+struct Cheat {
+	uint32_t at, value;
+	uint8_t size;
+};
+static struct Cheat cheats[256];
+static int cheatCount;
+
+// "05001234:63", with 2, 4 or 8 digits for the value. Several are apart by a + or a new line.
+static void addCheats(const char* code) {
+	for (; code && *code && cheatCount < (int) (sizeof cheats / sizeof *cheats); code = strpbrk(code, "+\n;") ? strpbrk(code, "+\n;") + 1 : NULL) {
+		unsigned at, value;
+		int from = 0, to = 0;
+		if (sscanf(code, " %8x%*[ :=?]%n%8x%n", &at, &from, &value, &to) == 2 && (to - from == 2 || to - from == 4 || to - from == 8)) {
+			cheats[cheatCount++] = (struct Cheat) { at, value, (uint8_t) ((to - from) / 2) };
+		} else if (log_cb) {
+			log_cb(RETRO_LOG_WARN, "arqVB: a cheat wasn't understood: it's an address and a value, as in 05001234:63.\n");
+		}
+	}
 }
 
 void retro_run(void) {
@@ -368,9 +505,12 @@ void retro_run(void) {
 #if ARQ_VB_GPU
 	screenFrame();
 #endif
+	for (int i = 0; i < cheatCount; i++) {
+		vbPoke(&vb, cheats[i].at, cheats[i].value, cheats[i].size);
+	}
 	vbRun(&vb, readPad());
 	showPicture();
-	audio_batch_cb(*vb.sound, vb.samples);
+	showSound();
 }
 
 // The first game in an archive, for the caller to free
@@ -400,6 +540,17 @@ static bool loadCartridge(const struct retro_game_info* game, const char** why) 
 		data = own = arqReadFile(game->path, &size);
 	}
 	*why = "it can't be read";
+	if (own) {
+		// (The frontend sees to the patches of a game it reads itself)
+		void* patched = own;
+		char name[256];
+		int const patches = patchGame(game->path, &patched, &size, name, sizeof name);
+		data = own = patched;
+		if (patches < 0 && log_cb) {
+			log_cb(RETRO_LOG_WARN, "arqVB: %s isn't for this game, or is damaged: it's as it was.\n", name);
+		}
+	}
+	vb.slowMirrors = optionIs(environ_cb, "arq_vb_mirrors", "enabled");
 	bool const good = data && vbLoad(&vb, data, size, why);
 	free(own);
 	return good;
@@ -443,6 +594,7 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 }
 
 void retro_unload_game(void) {
+	cheatCount = 0;
 	vbFree(&vb);
 }
 
@@ -496,10 +648,12 @@ size_t retro_get_memory_size(unsigned id) {
 }
 
 void retro_cheat_reset(void) {
+	cheatCount = 0;
 }
 
 void retro_cheat_set(unsigned index, bool enabled, const char* code) {
 	(void) index;
-	(void) enabled;
-	(void) code;
+	if (enabled) {
+		addCheats(code);
+	}
 }

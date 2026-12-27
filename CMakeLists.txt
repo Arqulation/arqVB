@@ -18,7 +18,7 @@ if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/arqulators/CMakeLists.txt)
 endif()
 add_subdirectory(arqulators)
 
-add_library(arq_vb STATIC src/vb/vb.c src/vb/ports.c src/vb/vip.c src/vb/vsu.c)
+add_library(arq_vb STATIC src/vb/vb.c src/vb/ports.c src/vb/vip.c src/vb/vsu.c src/vb/look.c)
 target_include_directories(arq_vb PUBLIC src)
 target_link_libraries(arq_vb PUBLIC arqulators-v810)
 target_compile_options(arq_vb PRIVATE -O3)
