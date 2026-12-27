@@ -30,6 +30,8 @@ enum {
 	// The servo picks where in the column table a picture starts: here, always the middle 96 entries
 	CTA_MIDDLE = 0xAF,
 
+	MIRRORS_SETTLE = 203,           // display frames: 4 s
+
 	STAGES = 6,
 };
 
@@ -39,6 +41,7 @@ void vipReset(struct Vb* vb) {
 	struct VbVip* const v = &vb->s.vipRegs;
 	memset(v, 0, sizeof *v);
 	v->blockAt = VB_NEVER;
+	v->settling = vb->slowMirrors ? MIRRORS_SETTLE : 0;
 	v->cta = CTA_MIDDLE << 8 | CTA_MIDDLE;
 }
 
@@ -392,7 +395,7 @@ static inline int objectLine(const uint8_t* o) {
 }
 
 static inline uint32_t groupFirst(const struct VbVip* v, unsigned group) {
-	return group ? (v->objects[group - 1] + 1u) & 1023 : 0;
+	return group ? (v->objectsNow[group - 1] + 1u) & 1023 : 0;
 }
 
 static int32_t objectClocks(const struct Vb* vb, unsigned group, int32_t block) {
@@ -400,7 +403,7 @@ static int32_t objectClocks(const struct Vb* vb, unsigned group, int32_t block) 
 	uint32_t const first = groupFirst(v, group);
 	int32_t const top = block * 8;
 	int32_t clocks = 0;
-	for (uint32_t n = v->objects[group];; n = (n - 1) & 1023) {
+	for (uint32_t n = v->objectsNow[group];; n = (n - 1) & 1023) {
 		int32_t const y = objectLine(vb->s.vip + 0x3E000 + n * 8) - top;
 		clocks += 1;
 		if (y > -8 && y < 8) {
@@ -437,7 +440,7 @@ static int32_t blockClocks(const struct Vb* vb, int32_t block) {
 static void drawObjects(const struct Vb* vb, unsigned group, const struct Levels* levels, struct Lines* to) {
 	const struct VbVip* const v = &vb->s.vipRegs;
 	uint32_t const first = groupFirst(v, group);
-	for (uint32_t n = v->objects[group];; n = (n - 1) & 1023) {
+	for (uint32_t n = v->objectsNow[group];; n = (n - 1) & 1023) {
 		const uint8_t* const o = vb->s.vip + 0x3E000 + n * 8;
 		int const y = objectLine(o);
 		uint32_t const eyes = half(o + 2);
@@ -476,7 +479,7 @@ static void keepScene(struct Vb* vb) {
 		return; // its beginning is missing
 	}
 	const struct VbSceneMemory* const last = s->memories ? s->memory[s->memories - 1] : NULL;
-	if (!last || k->written || memcmp(last->palettes, v->palettes, sizeof last->palettes) || memcmp(last->objects, v->objects, sizeof last->objects)) {
+	if (!last || k->written || memcmp(last->palettes, v->palettes, sizeof last->palettes) || memcmp(last->objects, v->objectsNow, sizeof last->objects)) {
 		struct VbSceneMemory** const m = &s->memory[s->memories];
 		*m = *m ? *m : malloc(sizeof **m);
 		if (!*m) {
@@ -488,7 +491,7 @@ static void keepScene(struct Vb* vb) {
 			memcpy((*m)->memory + 0x20000 + i * 0x2000, vb->s.vip + i * 0x8000 + 0x6000, 0x2000);
 		}
 		memcpy((*m)->palettes, v->palettes, sizeof (*m)->palettes);
-		memcpy((*m)->objects, v->objects, sizeof (*m)->objects);
+		memcpy((*m)->objects, v->objectsNow, sizeof (*m)->objects);
 		(*m)->block = v->block;
 		s->memories++;
 	}
@@ -580,10 +583,12 @@ static void gameFrame(struct Vb* vb, int32_t at) {
 		v->pending |= TIMEERR;
 		return;
 	}
-	// The buffers swap as a drawing starts, so with drawing off the last one drawn is never shown: some golf
-	// games wait to have buffer 1 drawn, turn drawing off, and from then on wait for buffer 0 to be shown
+	// The buffers swap as a drawing starts, if the last one was finished. So with drawing off the last one drawn is never
+	// shown: some golf games wait to have buffer 1 drawn, turn drawing off, and from then on wait for buffer 0 to be shown
 	if (v->xpen) {
-		v->shown ^= 1;
+		v->shown = v->next ? v->next - 1 : v->shown;
+		v->next = 0;
+		memcpy(v->objectsNow, v->objects, sizeof v->objectsNow);
 		v->drawing = true;
 		v->overtime = false;
 		v->block = 0;
@@ -676,10 +681,11 @@ static void show(struct Vb* vb, unsigned eye) {
 
 static void displayStage(struct Vb* vb, unsigned stage) {
 	struct VbVip* const v = &vb->s.vipRegs;
-	bool const on = (v->dpctrl & (DP_ON | DP_SYNC)) == (DP_ON | DP_SYNC);
 	unsigned const eye = stage >= 4;
 	switch (stage) {
 	case 0:
+		v->displays = v->dpctrl & (DP_ON | DP_SYNC);
+		v->settling -= v->settling > 0;
 		v->pending |= FRAMESTART;
 		if (v->frameCount) {
 			v->frameCount--;
@@ -690,7 +696,7 @@ static void displayStage(struct Vb* vb, unsigned stage) {
 		break;
 	case 1:
 	case 4:
-		if (on) {
+		if (v->displays == (DP_ON | DP_SYNC) && !v->settling) {
 			v->busy = (uint8_t) (1 << (eye + 2 * v->shown));
 			show(vb, eye);
 		} else {
@@ -722,6 +728,7 @@ void vipRun(struct Vb* vb, int32_t now) {
 				v->block = BLOCKS - 1;
 				v->overtime = false;
 				drawingStop(v);
+				v->next = 2 - v->shown;
 				v->pending |= XPEND;
 			}
 		} else if (stage <= now) {
@@ -756,7 +763,7 @@ uint32_t vipRead(struct Vb* vb, uint32_t a) {
 	case INTPND: return v->pending;
 	case INTENB: return v->enabled;
 	case DPSTTS:
-		return v->dpctrl | DP_READY | (v->stage >= 1 && v->stage < 4 ? DP_CLOCK : 0) | (uint32_t) v->busy << 2;
+		return (v->dpctrl & ~(DP_ON | DP_SYNC)) | (v->displays & (DP_ON | DP_SYNC)) | (v->settling ? 0 : DP_READY) | (v->stage >= 1 && v->stage < 4 ? DP_CLOCK : 0) | (uint32_t) v->busy << 2;
 	case BRTA: case BRTA + 2: case BRTC: return v->brightness[(a - BRTA) / 2];
 	case REST: return v->rest;
 	case FRMCYC: return v->frameCycle;
@@ -788,11 +795,11 @@ void vipWrite(struct Vb* vb, uint32_t a, uint16_t n) {
 	case INTCLR: v->pending &= ~n; break;
 	case DPCTRL:
 		v->dpctrl = n & DP_KEPT;
-		if ((n & (DP_ON | DP_SYNC)) != (DP_ON | DP_SYNC)) {
-			v->busy = 0;
-		}
 		if (n & DP_RESET) {
+			// Nothing more is shown until the next display frame, and that begins a game frame
+			v->displays |= DP_RESET;
 			v->busy = 0;
+			v->frameCount = 0;
 			v->pending &= ~DISPLAY_INTERRUPTS;
 			v->enabled &= ~DISPLAY_INTERRUPTS;
 		}
@@ -806,6 +813,7 @@ void vipWrite(struct Vb* vb, uint32_t a, uint16_t n) {
 		v->compare = n >> 8 & 31;
 		if (n & XP_RESET) {
 			drawingStop(v);
+			v->next = 1; // so the next drawing goes to buffer 1
 			v->overtime = false;
 			v->pending &= ~DRAWING_INTERRUPTS;
 			v->enabled &= ~DRAWING_INTERRUPTS;
@@ -838,12 +846,15 @@ void vipLoaded(struct Vb* vb) {
 	v->stage = v->stage > STAGES ? STAGES : v->stage;
 	v->block %= BLOCKS;
 	v->shown &= 1;
+	v->next = v->next > 2 ? 0 : v->next;
+	v->displays &= DP_ON | DP_SYNC | DP_RESET;
 	v->backgroundNow &= 3;
 	v->background &= 3;
 	v->frameCycle &= 15;
 	v->frameCount &= 15;
 	for (int i = 0; i < 4; i++) {
 		v->objects[i] &= 1023;
+		v->objectsNow[i] &= 1023;
 	}
 	for (int i = 0; i < 3; i++) {
 		v->brightness[i] &= 0xFF;

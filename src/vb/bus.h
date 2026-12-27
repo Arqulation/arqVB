@@ -19,12 +19,18 @@ enum {
 	BUS_QUEUE = 6,          // bytes of program fetched ahead
 	BUS_JUMP = 5,           // a branch taken, or a jump
 	BUS_FLAGS = 2,          // more for a branch on flags right after what set them
+	// More for the VIP's memory while it draws, for it has it first. "speedy" has it drawing all the while
+	BUS_DRAWING_READ = 7, BUS_DRAWING_WRITE = 1,
 };
 
 // The clocks of a halfword
 static inline int32_t busClocks(const struct Vb* vb, uint32_t a, bool write) {
 	switch (a >> 24 & 7) {
-	case 0: return write ? 4 : 8;
+	case 0:
+		if ((a & 0x7E000) == 0x5E000) {
+			return 4; // its registers have nothing to wait for
+		}
+		return write ? 4 + (vb->s.vipRegs.drawing ? BUS_DRAWING_WRITE : 0) : 8 + (vb->s.vipRegs.drawing ? BUS_DRAWING_READ : 0);
 	case 4: return 4 - (vb->s.ports.wcr >> 1 & 1);
 	case 7: return 4 - (vb->s.ports.wcr & 1);
 	default: return 3;

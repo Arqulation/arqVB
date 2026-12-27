@@ -69,8 +69,7 @@ static __attribute__((noinline)) void storePort(struct Vb* vb, uint32_t a, uint3
 	} else if ((a >> 24 & 7) == 1) {
 		vsuWrite(vb, a, (uint8_t) v);
 	} else if ((a >> 24 & 7) == 0) {
-		// A byte goes in as a halfword (at an even address with what the register has above it, which
-		// isn't given here)
+		// A byte goes in as a halfword, at an even address with what the processor's register has above it
 		vipWrite(vb, a & ~1u, (uint16_t) (size == 1 && (a & 1) ? v << 8 : v));
 		if (size == 4) {
 			vipWrite(vb, a + 2, (uint16_t) (v >> 16));
@@ -293,7 +292,7 @@ static uint32_t jitLoad(struct Vb* vb, unsigned kind, uint32_t a) {
 static void jitStore(struct Vb* vb, unsigned kind, uint32_t a, uint32_t v) {
 	struct V810* const c = &vb->s.cpu;
 	switch (kind) {
-	case V810JIT_8: case V810JIT_IN8: storeClocks(vb, c, a, (uint8_t) v, 1); break;
+	case V810JIT_8: case V810JIT_IN8: storeClocks(vb, c, a, v, 1); break;
 	case V810JIT_16: case V810JIT_IN16: storeClocks(vb, c, a & ~1u, (uint16_t) v, 2); break;
 	default: storeClocks(vb, c, a & ~3u, v, 4); break;
 	}

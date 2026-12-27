@@ -36,27 +36,40 @@ Each is a guess in the code, to be measured on a console or worked out from what
   RAM with the cache off (8 to 26% slow) and two loads and two stores there (up to 11% slow).
   With one more clock to use what was just loaded, a second console test (Guy Perfect's "speedy", 2013) comes out
   right for the RAM and the ROM: six results, five within 0.01% and the slower ROM's reads 0.5% fast.
-- **The VIP's memory while the displays are on.** That second test ran with them on, and there its reads take about
-  2 clocks more than here (the result 2.8% off) and its writes a little more (0.8%). The first test had them off. Nothing
-  says when the VIP holds the processor up, so it isn't done.
+- **The VIP's memory while it draws.** "speedy" has the VIP drawing all the while it measures, and the VIP has its memory
+  first: with 7 clocks more for a read and 1 for a write while a drawing is under way, both its results are within 0.3%
+  (without them 4.5% and 0.7% fast). It's an average: the MiSTer core works out each turn at the memory, and gives
+  the drawing up to 8 of them in a row. That a program slows the drawing down in turn isn't done.
 - **The time to take an interrupt** (15 clocks used), and floating-point times inside their ranges.
 - **The cycle test.** Its figures are the documented clocks for the instructions with one, LDSR's 8 among them (the
   scroll's: NEC's tables leave out LDSR and STSR). Its "CMP (Immediate)" shows 0 because it builds the instruction
   wrongly, as FFF4, which is an OUT.W: not a fault here.
 - **BR after an instruction that sets flags.** It doesn't wait for them here, nor does the branch that's never taken.
   The cycle test only gives the documented clocks that way.
-- **When the frame buffers swap.** As a drawing starts, which is what two golf games need; no document says it. Which one
-  is shown first after a reset isn't known: 0 here.
 - **The start of a sound with an envelope.** The scroll's author heard 5 to 10 ms of silence first, without knowing
   why. Not done here.
-- **The VSU at addresses with bit 1 set.** Nothing is written there here.
 - **CTA**, which the mirrors' servo sets: always the middle of the table here.
 - **What unused addresses and bits read.** 0 here.
 - **The order of XPRST and XPEN in one write.** Reset first, then drawing on: programs wait for its end.
 - **A world lower than 8 lines.** The scroll says 8 is the least; the measurements say a world fills the 8
   lines it starts in, from there on. The second is used.
-- **A byte written to an even VIP register** also takes the register's next 8 bits; the shared V810 gives
-  the bus only the byte. Needs a small change there.
+
+## Taken from another emulator's measurements
+
+The MiSTer core's author ran some 6,300 tests on a console and says about 6,000 of them come out the same. Its code was
+read for what it found (notes only, none of it is here), where the documents say nothing:
+
+- A frame buffer is shown when the next drawing starts, if the last one was finished. Buffer 0 is shown after a reset,
+  or after XPRST, and buffer 1 drawn first. Two golf games need the first part.
+- DISP and SYNCE as written count from the next display frame, and DPSTTS shows them only then. After DPRST nothing is
+  shown until the next one, which starts a game frame. SPT0 to 3 count from the start of a drawing.
+- The VIP's registers have no wait for memory: 4 clocks on the bus.
+- The VSU hasn't the address's bit 1.
+- A byte written to an even VIP register brings the next 8 bits of the processor's register with it.
+- The mirrors take 4 seconds to settle from cold ("Mirror Start-up", off by default).
+
+It also has a display frame of 399,353 clocks (50.08 Hz) where the documents have 400,000. That's the mirrors' motor,
+which differs from one console to the next, so the documents' figure stays.
 
 ## 1. First games
 

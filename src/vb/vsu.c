@@ -198,14 +198,14 @@ static void channelWrite(struct VbVsu* v, unsigned i, unsigned reg, uint8_t x) {
 
 // Bytes four apart. It's only ever written. It has the lower half of the bus, and a byte for an odd address goes
 // out on the upper one (NEC's figure 3-5), so that never gets here: a game that fills its waves so is silent.
-// What it makes of an address with bit 1 set isn't known: nothing here.
+// It doesn't have the address's bit 1.
 void vsuWrite(struct Vb* vb, uint32_t a, uint8_t x) {
 	struct VbVsu* const v = &vb->s.vsu;
 	vsuRun(vb, vb->s.cpu.clock);
-	a &= 0x7FF;
-	if (a & 3) {
+	if (a & 1) {
 		return;
 	}
+	a &= 0x7FC;
 	unsigned const at = a >> 2 & 31;
 	if (a < 0x280) {
 		if (!playing(v)) {

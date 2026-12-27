@@ -56,10 +56,11 @@ struct VbVip {
 	int32_t blockAt;                // when the 8 lines being drawn are done
 	int32_t blockFrom;              // when they were begun
 	uint16_t pending, enabled;      // interrupts
-	uint16_t dpctrl;                // LOCK, SYNCE, RE and DISP
+	uint16_t dpctrl;                // LOCK, SYNCE, RE and DISP as written
+	uint16_t displays;              // SYNCE and DISP as they are for this display frame, and DPRST until the next
 	uint16_t brightness[3], rest;
 	uint16_t cta;
-	uint16_t objects[4];
+	uint16_t objects[4], objectsNow[4]; // as written, and as the drawing under way began with them
 	uint16_t palettes[8];           // the backgrounds' four, then the objects'
 	uint16_t background, backgroundNow; // as written, and as used: the first 8 lines still have the last
 	uint8_t stage;                  // of the display frame: how much of it has been done
@@ -69,7 +70,9 @@ struct VbVip {
 	uint8_t shown;                  // the frame buffer on display; the other is drawn to
 	bool drawing, xpen, overtime;
 	uint8_t busy;                   // DPBSY
-	uint8_t unused[3];
+	uint8_t next;                   // the frame buffer to show when a drawing next starts, plus 1, or 0 for no change
+	uint8_t settling;               // display frames until the mirrors are steady
+	uint8_t unused[2];
 };
 
 // All that a save state holds, as it stands
@@ -182,6 +185,7 @@ struct Vb {
 	struct Jit* jit;                // the recompiler, or NULL where there is none
 	uint8_t* rom;                   // the machine's own copy
 	uint32_t romSize;               // a power of two: the cartridge repeats through its 16 MB
+	bool slowMirrors;               // they take their time to settle after a reset
 	int32_t limit;                  // the clock when something is due next
 	uint8_t picture[VB_EYES][VB_HEIGHT][VB_WIDTH];  // the brightness of each dot
 	int16_t sound[VB_SAMPLES_MOST][2];
