@@ -330,6 +330,15 @@ static inline void jitAccess(struct Vb* vb, unsigned kind, unsigned variant) {
 #define V810JIT_ACCESS jitAccess
 #define V810JIT_MISSED busMissed
 #define V810JIT_JUMP_CLOCKS BUS_JUMP
+// What busTake does when nothing else wants the bus
+#define V810JIT_BUS_AT(field) ((uint32_t) (offsetof(struct VbState, bus.field) - offsetof(struct VbState, cpu)))
+#define V810JIT_FREE_AT V810JIT_BUS_AT(free)
+#define V810JIT_REFRESH_AT V810JIT_BUS_AT(refresh)
+#define V810JIT_STORES_AT V810JIT_BUS_AT(stores)
+#define V810JIT_RAM_CLOCKS(size) ((size) == 4 ? 6 : 3)
+#define V810JIT_IN_ROW(variant) ((variant) == BUS_ROW || (variant) == BUS_USES_ROW)
+#define V810JIT_ROW BUS_ROW
+#define V810JIT_AFTER_LOAD(row) ((row) ? 0 : BUS_AFTER_LOAD)
 #define half jitHalf // (it has one too)
 #include "v810jit.inc"
 #undef half
@@ -452,7 +461,7 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 			VB_TRACE(vb);
 #endif
 #if VB_JIT
-			if (vb->jit && vbJitRun(vb)) {
+			if (vb->jit && c->chcw & 2 && vbJitRun(vb)) { // (it has nothing for a program with the cache off)
 				continue;
 			}
 #endif
@@ -463,7 +472,7 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 			cpuStep(vb, c);
 			(void) from;
 #if VB_JIT
-			if (vb->jit) {
+			if (vb->jit && c->chcw & 2) {
 				vbJitStepped(vb, from);
 			}
 #endif

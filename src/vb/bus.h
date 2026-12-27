@@ -81,6 +81,15 @@ static inline void busTo(struct Vb* vb, int32_t now, bool wasted) {
 // The bus for some clocks as soon as the stores are done: when it ends
 static inline int32_t busTake(struct Vb* vb, int32_t now, int32_t clocks) {
 	struct VbBus* const b = &vb->s.bus;
+	if (!b->stores && b->refresh >= now && vb->s.cpu.chcw & 2) {
+		// Nothing else wants it, as most times
+		int32_t start = b->free > now ? b->free : now;
+		if (__builtin_expect(start >= b->refresh, 0)) {
+			start += BUS_REFRESH_CLOCKS;
+			b->refresh += BUS_REFRESH;
+		}
+		return b->free = start + clocks;
+	}
 	busTo(vb, now, false);
 	while (b->stores) {
 		busNext(vb, INT32_MAX, false, false);
@@ -132,10 +141,35 @@ static inline int32_t busMissed(struct Vb* vb, uint32_t a, int32_t most) {
 	return clocks;
 }
 
+// busTo with the cache off and no store waiting: only refreshes and program fetched ahead
+static inline void busAhead(struct Vb* vb, int32_t now) {
+	struct VbBus* const b = &vb->s.bus;
+	while (b->free < now) {
+		int32_t const refresh = b->refresh > b->free ? b->refresh : b->free;
+		int32_t const fetch = b->queue + 4 > BUS_QUEUE ? INT32_MAX : b->spaceAt > b->free ? b->spaceAt : b->free;
+		if ((refresh < fetch ? refresh : fetch) >= now) {
+			return;
+		}
+		if (__builtin_expect(refresh <= fetch, 0)) {
+			b->free = refresh + BUS_REFRESH_CLOCKS;
+			b->refresh += BUS_REFRESH;
+			continue;
+		}
+		uint32_t const a = b->next + b->queue;
+		b->free = b->readyAt = fetch + 2 * busClocks(vb, a, false);
+		b->arriving = (uint8_t) (4 - (a & 2));
+		b->queue += b->arriving;
+	}
+}
+
 // The next halfword of program with the cache off
 static inline void busProgram(struct Vb* vb, struct V810* c, uint32_t a) {
 	struct VbBus* const b = &vb->s.bus;
-	busTo(vb, c->clock, false);
+	if (b->stores) {
+		busTo(vb, c->clock, false);
+	} else {
+		busAhead(vb, c->clock);
+	}
 	if (a != b->next) {
 		b->next = a;
 		b->queue = b->arriving = 0;
