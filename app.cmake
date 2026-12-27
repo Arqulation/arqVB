@@ -14,8 +14,8 @@ set(APP_MIME application/zip)
 # The console's screen: the window is a multiple of it before a game says its own.
 set(APP_WINDOW 384 224)
 # The game list's files (archives too), and what's looked for inside an archive.
-set(APP_EXTENSIONS vb vboy bin zip 7z)
-set(APP_ARCHIVED vb vboy bin)
+set(APP_EXTENSIONS vb vboy bin u1 zip 7z)
+set(APP_ARCHIVED vb vboy bin u1)
 set(APP_SYSTEMS virtualboy)
 set(APP_SYSTEM_virtualboy "Virtual Boy" vb vboy "nintendo virtual boy" "nintendo - virtual boy")
 # The keyboard's default keys, as SDL names them (NONE for none), in libretro's order: B, Y, Select,

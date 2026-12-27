@@ -24,7 +24,7 @@
 
 // The libretro core
 
-#define EXTENSIONS "vb|vboy|bin"
+#define EXTENSIONS "vb|vboy|bin|u1"
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
