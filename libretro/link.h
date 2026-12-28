@@ -14,5 +14,10 @@
 struct Vb* linkConsole(void);
 bool linkStart(retro_environment_t environment, const struct retro_game_info* game, const char* saveDir, char* error, size_t errorSize);
 void linkStop(void);
+// The second console's battery RAM: from its file, <saves>/<name>.2.srm, and to it when it has changed
+void linkReadSave(const char* saveDir, const char* name);
+void linkWriteSave(void);
+// A state is being made or loaded: from netplay's on, the second console may be somebody else's, and isn't written
+void linkState(retro_environment_t environment);
 // Before a frame: takes player 2's controls and sets the second console going
 void linkFrame(retro_input_state_t input);

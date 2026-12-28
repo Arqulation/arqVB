@@ -593,6 +593,10 @@ void retro_run(void) {
 	vbRun(&vb, pad);
 	arqCableFrameEnd();
 	arqPairFrameEnd();
+	static unsigned frames;
+	if (++frames % 300 == 0) {
+		linkWriteSave();
+	}
 	showPicture();
 	showSound();
 	showRumble();
@@ -655,6 +659,18 @@ static void describeMemory(void) {
 	environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 }
 
+static char gameName[512]; // the game's file without folder or extension, for player 2's save
+
+static void nameGame(const char* path) {
+	const char* const inside = path ? strstr(path, ".zip#") ? strstr(path, ".zip#") + 5 : strstr(path, ".7z#") ? strstr(path, ".7z#") + 4 : path : "";
+	const char* const slash = strrchr(inside, '/');
+	snprintf(gameName, sizeof gameName, "%s", slash ? slash + 1 : inside);
+	char* const dot = strrchr(gameName, '.');
+	if (dot) {
+		*dot = '\0';
+	}
+}
+
 // Starts or stops the second console as Link Mode says. True if that's a change
 static bool linkRead(void) {
 	bool const wanted = optionIs(environ_cb, "arq_vb_link_mode", "together");
@@ -673,6 +689,7 @@ static bool linkRead(void) {
 		arqLoadError(environ_cb, log_cb, "arqVB", "Link Mode is off: %s.", error);
 		return false;
 	}
+	linkReadSave(saves, gameName);
 	return true;
 }
 
@@ -713,6 +730,7 @@ bool retro_load_game(const struct retro_game_info* game) {
 	}
 	romCrc = (uint32_t) crc32(0, vb.rom, vb.romSize);
 	readOptions();
+	nameGame(game->path);
 	linkRead();
 #if ARQ_VB_GPU
 	if (!arqPairRunning()) {
@@ -761,6 +779,7 @@ bool retro_serialize(void* data, size_t size) {
 	if (!vb.rom || size < retro_serialize_size()) {
 		return false;
 	}
+	linkState(environ_cb);
 	uint32_t header[4];
 	stateHeader(header);
 	memcpy(data, header, 16);
@@ -774,6 +793,7 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (!vb.rom || size < retro_serialize_size() || memcmp(data, header, 16)) {
 		return false;
 	}
+	linkState(environ_cb);
 	memcpy(&vb.s, (const uint8_t*) data + 16, sizeof vb.s);
 	vbLoaded(&vb);
 	size_t const own = 16 + sizeof vb.s;

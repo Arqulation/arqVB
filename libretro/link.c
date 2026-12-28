@@ -6,6 +6,7 @@
 #include "pair.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Called in the second copy by the first, and in the first by itself: its end of the cable
@@ -37,8 +38,69 @@ bool linkStart(retro_environment_t environment, const struct retro_game_info* ga
 	return true;
 }
 
+void* arqpair_retro_get_memory_data(unsigned);
+
+static char saveFile[4096];
+static uint8_t* written; // what the file holds, or the RAM as it began
+static bool netplay;
+
+void linkReadSave(const char* saveDir, const char* name) {
+	uint8_t* const ram = arqPairRunning() ? arqpair_retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+	netplay = false;
+	saveFile[0] = '\0';
+	if (!ram || !saveDir || !*saveDir || !*name ||
+		(size_t) snprintf(saveFile, sizeof saveFile, "%s/%s.2.srm", saveDir, name) >= sizeof saveFile - 4) {
+		saveFile[0] = '\0';
+		return;
+	}
+	FILE* const f = fopen(saveFile, "rb");
+	if (f) {
+		size_t const got = fread(ram, 1, VB_SRAM, f);
+		(void) got;
+		fclose(f);
+	}
+	free(written);
+	written = malloc(VB_SRAM);
+	if (written) {
+		memcpy(written, ram, VB_SRAM);
+	}
+}
+
+void linkWriteSave(void) {
+	const uint8_t* const ram = arqPairRunning() ? arqpair_retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) : NULL;
+	if (!ram || netplay || !saveFile[0] || !written || !memcmp(ram, written, VB_SRAM)) {
+		return;
+	}
+	// Whole under another name first, so the last save stays until this one is there
+	char part[sizeof saveFile + 4];
+	snprintf(part, sizeof part, "%s.new", saveFile);
+	FILE* const f = fopen(part, "wb");
+	if (!f) {
+		return;
+	}
+	bool good = fwrite(ram, 1, VB_SRAM, f) == VB_SRAM;
+	good = !fclose(f) && good;
+	if (good && !rename(part, saveFile)) {
+		memcpy(written, ram, VB_SRAM);
+	} else {
+		remove(part);
+	}
+}
+
+void linkState(retro_environment_t environment) {
+	int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+	if (!netplay && arqPairRunning() && environment(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context) &&
+		context == RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY) {
+		linkWriteSave();
+		netplay = true;
+	}
+}
+
 void linkStop(void) {
 	bool const running = arqPairRunning();
+	linkWriteSave();
+	free(written);
+	written = NULL;
 	arqPairStop();
 	if (running) {
 		retro_arq_vb_together(NULL, 0);
@@ -67,6 +129,18 @@ bool linkStart(retro_environment_t environment, const struct retro_game_info* ga
 }
 
 void linkStop(void) {
+}
+
+void linkReadSave(const char* saveDir, const char* name) {
+	(void) saveDir;
+	(void) name;
+}
+
+void linkWriteSave(void) {
+}
+
+void linkState(retro_environment_t environment) {
+	(void) environment;
 }
 
 void linkFrame(retro_input_state_t input) {

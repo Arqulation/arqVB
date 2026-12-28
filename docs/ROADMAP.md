@@ -195,7 +195,8 @@ every time. Two programs for two players find each other and swap 170 to 300 byt
 all of them answered, when the players press at different times; pressed at the same instant both start as the one with the clock, and
 neither hears the other. Only the 11 programs that were dark at one moment were watched for this, so others may use the port too. With Link Mode on, 106 of 106 programs of the library replay
 their states exactly. On a fast handheld (not the RK3566) two consoles run at 190 to 200 frames a second. States hold both consoles, and two copies of the app play it over netplay on one machine. Turning it on needs
-a new start or a reset. The second console's battery RAM isn't kept in a file. One console on each device isn't
+a new start or a reset. The second console's battery RAM is kept as `game.2.srm`
+in the save folder, read when it starts and written when it has changed; not over netplay, where that console may be somebody else's. One console on each device isn't
 done: an answer is due within 160 us, which no network makes.
 
 The Rumble Pack (`src/vb/rumble.c`) knows its bytes and the driver chip's effects by the names in its data sheet; how strong and long
