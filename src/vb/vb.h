@@ -216,6 +216,7 @@ struct Vb {
 	bool slowMirrors;               // they take their time to settle after a reset
 	int32_t limit;                  // the clock when something is due next
 	uint8_t picture[VB_EYES][VB_HEIGHT][VB_WIDTH];  // the brightness of each dot
+	uint8_t unseen;                 // a bit for each eye whose picture nobody wants this frame: it's left as it was
 	int16_t sound[VB_SAMPLES_MOST][2];
 	unsigned samples;               // how many the last frame made
 	struct VbRunKept runs[1 << 10]; // no part of the state: only to be quicker

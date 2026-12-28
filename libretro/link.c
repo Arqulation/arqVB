@@ -14,8 +14,16 @@ RETRO_API void retro_arq_vb_together(struct ArqCableShared* shared, unsigned sid
 	vbSetCable(linkConsole(), arqCableTogether(shared, side));
 }
 
+// And what it wants of the next frame
+int linkWanted = -1;
+
+RETRO_API void retro_arq_vb_wanted(int wanted) {
+	linkWanted = wanted;
+}
+
 #if defined(ARQ_VB_PAIR)
 ARQ_PAIR_CORE(arq_vb_together);
+void arqpair_retro_arq_vb_wanted(int);
 
 static const char* pairOption(const char* key) {
 	return !strcmp(key, "arq_vb_link_mode") ? "off" : !strcmp(key, "arq_vb_rumble") ? "disabled" : NULL;
@@ -107,10 +115,11 @@ void linkStop(void) {
 	}
 }
 
-void linkFrame(retro_input_state_t input) {
+void linkFrame(retro_input_state_t input, int wanted) {
 	if (!arqPairRunning()) {
 		return;
 	}
+	arqpair_retro_arq_vb_wanted(wanted);
 	for (unsigned i = 0; i < 16; i++) {
 		buttons[i] = input(1, RETRO_DEVICE_JOYPAD, 0, i);
 	}
@@ -143,7 +152,8 @@ void linkState(retro_environment_t environment) {
 	(void) environment;
 }
 
-void linkFrame(retro_input_state_t input) {
+void linkFrame(retro_input_state_t input, int wanted) {
+	(void) wanted;
 	(void) input;
 }
 #endif

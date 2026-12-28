@@ -20,4 +20,7 @@ void linkWriteSave(void);
 // A state is being made or loaded: from netplay's on, the second console may be somebody else's, and isn't written
 void linkState(retro_environment_t environment);
 // Before a frame: takes player 2's controls and sets the second console going
-void linkFrame(retro_input_state_t input);
+// (wanted: RETRO_AV_ENABLE_* of what it gives)
+void linkFrame(retro_input_state_t input, int wanted);
+// In a second copy: what the first wants of this frame, or -1 to ask the frontend
+extern int linkWanted;

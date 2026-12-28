@@ -704,7 +704,9 @@ static void displayStage(struct Vb* vb, unsigned stage) {
 	case 4:
 		if (v->displays == (DP_ON | DP_SYNC) && !v->settling) {
 			v->busy = (uint8_t) (1 << (eye + 2 * v->shown));
-			show(vb, eye);
+			if (!(vb->unseen >> eye & 1)) {
+				show(vb, eye);
+			}
 		} else {
 			memset(vb->picture[eye], 0, sizeof vb->picture[eye]);
 			if (vb->scenes) {

@@ -45,6 +45,8 @@ static int scale = 1; // of the picture the GPU draws
 static bool faceButtons; // the second D-pad is the face buttons, and A and B the shoulders
 static bool opposites; // both ways of a D-pad at once get through
 static bool blends; // each picture with the one before
+static bool blendable; // there's one before, of this game's and just shown
+static int wanted = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO; // of this frame: those ahead or gone back over are run for less
 static enum Screens { SCREENS_SIDE, SCREENS_STACKED, SCREENS_FIRST, SCREENS_SECOND } screens; // with two consoles
 static bool rumbles;
 static int narrow; // how much of the other side each side of the sound has, in quarters
@@ -451,6 +453,12 @@ static void readOptions(void) {
 }
 
 static void changeOptions(void) {
+	wanted = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+	if (linkWanted >= 0) {
+		wanted = linkWanted;
+	} else if (!environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &wanted)) {
+		wanted = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+	}
 	bool changed = false;
 	if (!environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) || !changed) {
 		return;
@@ -459,6 +467,7 @@ static void changeOptions(void) {
 	arqPairOptionsChanged();
 	struct retro_game_geometry const was = geometry();
 	bool const face = faceButtons;
+	blendable = false; // (the picture before may lack an eye that shows now)
 	readOptions();
 	struct retro_game_geometry now = geometry();
 	if (memcmp(&now, &was, sizeof now)) {
@@ -499,11 +508,15 @@ static void showPicture(void) {
 	if (blends) {
 		const uint8_t* const now = **vb.picture;
 		uint8_t* const last = **before;
+		if (!blendable) {
+			memcpy(before, vb.picture, sizeof before);
+		}
 		for (size_t i = 0; i < sizeof mixed; i++) {
 			(**mixed)[i] = (uint8_t) ((now[i] + last[i] + 1) >> 1);
 		}
 		memcpy(before, vb.picture, sizeof before);
 	}
+	blendable = blends;
 	int width, height;
 	lookSize(&look, &width, &height);
 	lookDraw(&look, blends ? mixed : vb.picture, video);
@@ -543,9 +556,18 @@ static void showSound(void) {
 	audio_batch_cb(*vb.sound, vb.samples);
 }
 
+static struct retro_rumble_interface motors;
+static unsigned was[2]; // how hard they turn
+
+static void stopRumble(void) {
+	if (was[0] && motors.set_rumble_state) {
+		motors.set_rumble_state(0, RETRO_RUMBLE_STRONG, 0);
+		motors.set_rumble_state(0, RETRO_RUMBLE_WEAK, 0);
+	}
+	was[0] = was[1] = 0;
+}
+
 static void showRumble(void) {
-	static struct retro_rumble_interface motors;
-	static unsigned was[2];
 	unsigned now[2] = { 0, 0 };
 	now[0] = rumbles && !arqPairRunning() ? vbRumble(&vb, &now[1]) : 0;
 	now[1] = now[0] ? now[1] : 0;
@@ -589,7 +611,11 @@ void retro_run(void) {
 	}
 	uint16_t const pad = readPad();
 	arqCableFrameBegin();
-	linkFrame(input_state_cb);
+	// Of two consoles, one may be all that shows
+	bool const pair = arqPairRunning(), pictures = wanted & RETRO_AV_ENABLE_VIDEO, sounds = wanted & RETRO_AV_ENABLE_AUDIO;
+	linkFrame(input_state_cb, (pictures && screens != SCREENS_FIRST ? RETRO_AV_ENABLE_VIDEO : 0) |
+		(sounds && screens == SCREENS_SECOND ? RETRO_AV_ENABLE_AUDIO : 0));
+	vb.unseen = !pictures || (pair && screens == SCREENS_SECOND) ? 3 : look.layout == LOOK_ONE ? (uint8_t) (1 << !look.eye[0]) : 0;
 	vbRun(&vb, pad);
 	arqCableFrameEnd();
 	arqPairFrameEnd();
@@ -597,9 +623,19 @@ void retro_run(void) {
 	if (++frames % 300 == 0) {
 		linkWriteSave();
 	}
-	showPicture();
-	showSound();
-	showRumble();
+	if (pictures) {
+		showPicture();
+	}
+	if (sounds) {
+		showSound();
+	}
+	// The motor is for frames that are played, which are heard: one run ahead only to be seen isn't. But a frontend may
+	// have its sound off for good
+	static unsigned silent;
+	silent = sounds ? 0 : silent + 1;
+	if (sounds || (pictures && silent > 8)) {
+		showRumble();
+	}
 }
 
 // The first game in an archive, for the caller to free
@@ -751,6 +787,8 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info* info, 
 
 void retro_unload_game(void) {
 	cheatCount = 0;
+	blendable = false;
+	stopRumble();
 	linkStop();
 	scaleAlone = 0;
 	vbFree(&vb);
