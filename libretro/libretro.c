@@ -521,10 +521,10 @@ static void showPicture(void) {
 	lookSize(&look, &width, &height);
 	lookDraw(&look, blends ? mixed : vb.picture, video);
 	unsigned farWidth, farHeight;
-	const uint32_t* const far = arqPairRunning() ? arqPairPicture(&farWidth, &farHeight) : NULL;
-	if (far && screens != SCREENS_FIRST && farWidth == (unsigned) width && farHeight == (unsigned) height) {
+	const uint32_t* const theirs = arqPairRunning() ? arqPairPicture(&farWidth, &farHeight) : NULL;
+	if (theirs && screens != SCREENS_FIRST && farWidth == (unsigned) width && farHeight == (unsigned) height) {
 		if (screens == SCREENS_SECOND) {
-			video_cb(far, farWidth, farHeight, farWidth * sizeof *far);
+			video_cb(theirs, farWidth, farHeight, farWidth * sizeof *theirs);
 			return;
 		}
 		bool const side = screens == SCREENS_SIDE;
@@ -532,7 +532,7 @@ static void showPicture(void) {
 		uint32_t* const second = both + (side ? width : width * height);
 		for (int y = 0; y < height; y++) {
 			memcpy(both + y * wide, video + y * width, (size_t) width * sizeof *video);
-			memcpy(second + y * wide, far + y * width, (size_t) width * sizeof *video);
+			memcpy(second + y * wide, theirs + y * width, (size_t) width * sizeof *video);
 		}
 		video_cb(both, (unsigned) wide, (unsigned) (side ? height : height * 2), (size_t) wide * sizeof *both);
 		return;
@@ -543,9 +543,9 @@ static void showPicture(void) {
 // Each side with some of the other's
 static void showSound(void) {
 	size_t frames;
-	const int16_t* const far = arqPairRunning() && screens == SCREENS_SECOND ? arqPairSound(&frames) : NULL;
-	if (far) {
-		audio_batch_cb(far, frames);
+	const int16_t* const theirs = arqPairRunning() && screens == SCREENS_SECOND ? arqPairSound(&frames) : NULL;
+	if (theirs) {
+		audio_batch_cb(theirs, frames);
 		return;
 	}
 	for (unsigned i = 0; narrow && i < vb.samples; i++) {
