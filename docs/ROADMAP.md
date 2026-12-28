@@ -165,9 +165,9 @@ Then the recompiler took on programs with the cache off, which most of the heavi
 depend on what its instructions work out, so they're asked for a run at a time, up to the next load, store or branch
 (`busRun` in bus.h), and what a run took from the same state of the bus is kept and used again. `vbtest` compares it with a halfword at a
 time in two million cases made at random. Where a return or a jump through a register went, no block was ever begun unless something
-else led there too: putting that right helps every program. Before and after on a Cortex-A55 at 2 GHz or so, the RK3566's kind of
-core, with other work on the machine: five of the heaviest go from 198, 169, 245, 198 and 333 to 203, 205, 358, 236 and 413 on average, and five
-ordinary games gain 5 to 11%. 122 of 122 are the same as before, and the same as the exact processor.
+else led there too: putting that right helps every program. Before and after on the RK3566, from
+the fifth second to the 26th: five of the heaviest go from 194, 210, 224, 179 and 336 frames a second to 212, 215, 332, 204 and 397, and six
+others gain 2 to 12%. The slowest seconds are 137 to 342, two of the eleven 3 or 4% lower than before and the rest higher. 122 of 122 are the same as before, and the same as the exact processor.
 
 `jitlock` compares the recompiler with the instructions alone, frame by
 frame: 122 of 122 the same on x86, and eight of eight on AArch64 and ARMv7.
