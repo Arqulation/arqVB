@@ -219,3 +219,10 @@ never were, and a debugger. The picture is always the console's 50 Hz.
 
 - What the picture shows by default: the left eye in red.
 - Where the second D-pad goes on a handheld: the right stick until then.
+
+## In RetroArch, with achievements
+
+RetroArch 1.22.2 (the flatpak) signs in, knows the two games tried by their hashes and loads their sets (29 and 28), one of them in
+Hardcore mode; every address the sets watch is valid. No achievement has been earned in a test. Its sound was recorded for three games
+with the same buttons as another core's: the same notes, fades and silences, but 8 dB quieter, so it's 2.5 times as loud now. Over 4,000
+frames of each of the library's 106 programs with buttons pressed, the loudest peak was 10,928 before that, 27,320 after.

@@ -124,12 +124,13 @@ static void sample(struct VbVsu* v, int16_t* out) {
 	}
 	// The way out is a high-pass at 7.2 Hz: 100 ohms and 220 uF, so each sample keeps 0.022 / (0.022 + 24 us)
 	// of the last, here in 30 bits. The loudest is 685 in, and twice that peak to peak.
+	// Games stay far below that: the loudest of 106 gets to 27,320 here, so what's past 16 bits is only cut.
 	for (int side = 0; side < 2; side++) {
 		int32_t const in = (int32_t) (sums[side] >> 4);
 		int64_t const y = (v->out[side] + (int64_t) (in - v->in[side]) * (1 << 16)) * 1072571746 >> 30;
 		v->in[side] = (int16_t) in;
 		v->out[side] = (int32_t) y;
-		int32_t const loud = (int32_t) (y * 32 >> 16);
+		int32_t const loud = (int32_t) (y * 80 >> 16);
 		out[side] = (int16_t) (loud > 32767 ? 32767 : loud < -32768 ? -32768 : loud);
 	}
 }
