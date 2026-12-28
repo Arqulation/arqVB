@@ -22,7 +22,7 @@ itself, so its pictures are never of a game left alone; `vbrun` presses only wha
 ## Sources
 
 The Sacred Tech Scroll (May 2026), the Programmers Manual 0.521, Nintendo's 1995 symposium slides and NEC's
-V810 manuals, kept in ~/arqVB-refs with the test programs. The VIP's
+V810 manuals, and the test programs. The VIP's
 drawing time is from measurements on a console: skyfloogle.github.io/vip-timing. Not copied here.
 
 ## What no document says
@@ -218,7 +218,7 @@ never were, and a debugger. The picture is always the console's 50 Hz.
 ## Defaults that may change
 
 - What the picture shows by default: the left eye in red.
-- Where the second D-pad goes on a handheld: the right stick until then.
+- Where the second D-pad goes on a handheld: the right stick.
 
 ## In RetroArch, with achievements
 

@@ -807,7 +807,7 @@ unsigned retro_get_region(void) {
 
 // A state is a mark, a version and the game's checksum, then the machine's struct as it stands
 #define STATE_MARK 0x42565141u  // "AQVB"
-#define STATE_VERSION 0u        // 0 until the first release: states aren't kept between builds
+#define STATE_VERSION 1u        // since 0.1. When struct VbState changes, this goes up and older states are converted
 
 static void stateHeader(uint32_t header[4]) {
 	header[0] = STATE_MARK;
