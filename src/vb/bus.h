@@ -329,6 +329,117 @@ static inline int32_t busJump(struct Vb* vb, const struct V810* c) {
 	return BUS_JUMP;
 }
 
+// For the recompiler: a run of program with the cache off, from a on, whose fetches have so many clocks between them, less
+// one, in four bits each; bit 60 is for a jump at its end. The clocks it waits, or -1 with nothing done if they're over
+// so many.
+static inline int32_t busRun(struct Vb* vb, uint32_t a, uint64_t run, int32_t most) {
+	enum { SURELY = 480 }; // more than 15 halfwords wait, with two refreshes and two stores before them
+	struct VbBus* const b = &vb->s.bus;
+	struct V810* const c = &vb->s.cpu;
+	int32_t const start = c->clock;
+	unsigned const stores = b->stores;
+	bool const goesOn = a == b->next, rom = (goesOn || b->free >= start) && (a & 0x07FFFFC0) - 0x07000000 < 0x00FFFFC0;
+	// The same run from the same state of the bus, seen from the clock, goes the same way unless a refresh comes: it's kept
+	int32_t const free0 = b->free - start, ready0 = b->readyAt - start, space0 = goesOn ? b->spaceAt - start : 0;
+	int32_t const store0 = stores ? b->stored[0] - start : 0, store1 = stores > 1 ? b->stored[1] - start : 0;
+	bool const keeps = rom && (int8_t) store0 == store0 && (int8_t) store1 == store1 && (int8_t) free0 == free0 && (int8_t) ready0 == ready0 && (int8_t) space0 == space0;
+	uint32_t const waiting = !stores ? 0 : stores | (uint32_t) (uint8_t) store0 << 8 | (uint32_t) (uint8_t) store1 << 16 |
+		(uint32_t) b->storeClocks[0] << 2 | (stores > 1 ? (uint32_t) b->storeClocks[1] << 24 : 0);
+	uint32_t const key = (uint32_t) (uint8_t) free0 | (uint32_t) (uint8_t) ready0 << 8 | (uint32_t) (uint8_t) space0 << 16 |
+		(goesOn ? (uint32_t) b->queue << 24 | (uint32_t) b->arriving << 27 : 0) | (a & 2) << 29 | (uint32_t) (vb->s.ports.wcr & 1) << 31;
+	struct VbRunKept* const k = &vb->runs[((uint32_t) (run ^ run >> 29) * 0x9E3779B1u ^ (key + waiting * 0xC2B2AE35u) * 0x85EBCA6Bu) >> 22];
+	_Static_assert(sizeof vb->runs / sizeof *vb->runs == 1 << 10, "10 bits");
+	if (keeps && k->run == run && k->key == key && k->waiting == waiting && b->refresh - start > k->reach) {
+		if (k->waited > most) {
+			return -1;
+		}
+		b->free = start + k->free;
+		b->readyAt = start + k->readyAt;
+		b->spaceAt = start + k->spaceAt;
+		b->queue = k->queue;
+		b->arriving = k->arriving;
+		b->next = run >> 60 & 1 ? 1 : a + k->bytes;
+		if (stores > k->stores) {
+			b->storeEnd = start + k->storeEnd;
+			b->stored[0] = b->stored[1];
+			b->storeClocks[0] = b->storeClocks[1];
+			b->stores = k->stores;
+		}
+		return k->waited;
+	}
+	uint64_t const whole = run;
+	uint32_t const from = a;
+	int32_t const refreshes = b->refresh;
+	bool const jump = run >> 60 & 1;
+	run &= (UINT64_C(1) << 60) - 1;
+	int32_t clock = start, own = 0;
+	struct VbBus kept;
+	if (most < SURELY) {
+		kept = *b;
+	}
+	int32_t free = b->free;
+	if (rom && !stores) {
+		// From ROM, with no store waiting, as busProgram does it until a refresh is near
+		int32_t const clocks = 2 * (4 - (vb->s.ports.wcr & 1)), refresh = b->refresh - 2 * 8;
+		int32_t readyAt = b->readyAt, spaceAt = goesOn ? b->spaceAt : clock;
+		uint32_t queue = goesOn ? b->queue : 0, arriving = goesOn ? b->arriving : 0;
+		while (run && refresh > clock && refresh > free) {
+			while (queue + 4 <= BUS_QUEUE) {
+				int32_t const fetch = spaceAt > free ? spaceAt : free;
+				if (fetch >= clock && queue) {
+					break;
+				}
+				free = readyAt = fetch + clocks;
+				arriving = 4 - ((a + queue) & 2);
+				queue += arriving;
+			}
+			if (readyAt > clock && queue - arriving < 2) {
+				clock = readyAt;
+			}
+			arriving = readyAt > clock ? arriving : 0;
+			spaceAt = queue + 4 > BUS_QUEUE ? clock : spaceAt;
+			queue -= 2;
+			a += 2;
+			int32_t const between = (int32_t) (run & 15) - 1;
+			clock += between;
+			own += between;
+			run >>= 4;
+		}
+		b->free = free;
+		b->readyAt = readyAt;
+		b->spaceAt = spaceAt;
+		b->queue = (uint8_t) queue;
+		b->arriving = (uint8_t) arriving;
+		b->next = a;
+	}
+	c->clock = clock;
+	for (; run; run >>= 4, a += 2) {
+		busProgram(vb, c, a);
+		int32_t const between = (int32_t) (run & 15) - 1;
+		c->clock += between;
+		own += between;
+	}
+	int32_t const waited = c->clock - start - own;
+	if (waited > most) {
+		*b = kept;
+		c->clock = start;
+		return -1;
+	}
+	int32_t reach = c->clock;
+	if (jump) {
+		busJump(vb, c);
+		reach += BUS_JUMP;
+	}
+	reach = b->free > reach ? b->free : reach; // nothing asked for the bus later than that
+	if (keeps && b->refresh == refreshes && b->refresh > reach) {
+		*k = (struct VbRunKept) { .run = whole, .key = key, .waiting = waiting, .stores = b->stores, .storeEnd = (int16_t) (b->storeEnd - start), .waited = (int16_t) waited, .reach = (int16_t) (reach - start),
+			.free = (int16_t) (b->free - start), .readyAt = (int16_t) (b->readyAt - start), .spaceAt = (int16_t) (b->spaceAt - start),
+			.queue = b->queue, .arriving = b->arriving, .bytes = (uint8_t) (a - from) };
+	}
+	c->clock = start;
+	return waited;
+}
+
 // A time in a new frame. One long gone does nothing more, so it stops at a frame ago: it would come round otherwise.
 static inline int32_t busPast(int32_t time) {
 	return time < -VB_FRAME ? -VB_FRAME : time;

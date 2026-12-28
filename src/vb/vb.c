@@ -330,6 +330,8 @@ static inline void jitAccess(struct Vb* vb, unsigned kind, unsigned variant) {
 #define V810JIT_ACCESS jitAccess
 #define V810JIT_MISSED busMissed
 #define V810JIT_JUMP_CLOCKS BUS_JUMP
+#define V810JIT_PROGRAM busRun
+#define V810JIT_JUMPED(m) ((void) busJump(m, &(m)->s.cpu))
 // What busTake does when nothing else wants the bus
 #define V810JIT_BUS_AT(field) ((uint32_t) (offsetof(struct VbState, bus.field) - offsetof(struct VbState, cpu)))
 #define V810JIT_FREE_AT V810JIT_BUS_AT(free)
@@ -461,7 +463,7 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 			VB_TRACE(vb);
 #endif
 #if VB_JIT
-			if (vb->jit && c->chcw & 2 && vbJitRun(vb)) { // (it has nothing for a program with the cache off)
+			if (vb->jit && vbJitRun(vb)) {
 				continue;
 			}
 #endif
@@ -472,7 +474,7 @@ void vbRun(struct Vb* vb, uint16_t pad) {
 			cpuStep(vb, c);
 			(void) from;
 #if VB_JIT
-			if (vb->jit && c->chcw & 2) {
+			if (vb->jit) {
 				vbJitStepped(vb, from);
 			}
 #endif

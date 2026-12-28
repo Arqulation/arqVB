@@ -196,6 +196,15 @@ struct VbScenes {
 	} shown[VB_EYES];
 };
 
+// How a run of program with the cache off went (busRun): what it waited, and the bus after it, from its start
+struct VbRunKept {
+	uint64_t run;
+	uint32_t key, waiting; // the bus before it, and the stores waiting there
+	int16_t waited, reach; // it's the same if no refresh comes by reach
+	int16_t free, readyAt, spaceAt, storeEnd;
+	uint8_t queue, arriving, bytes, stores;
+};
+
 struct Vb {
 	struct VbState s;
 	struct VbScenes* scenes;        // or NULL: kept only if someone wants them (vbKeepScenes)
@@ -209,6 +218,7 @@ struct Vb {
 	uint8_t picture[VB_EYES][VB_HEIGHT][VB_WIDTH];  // the brightness of each dot
 	int16_t sound[VB_SAMPLES_MOST][2];
 	unsigned samples;               // how many the last frame made
+	struct VbRunKept runs[1 << 10]; // no part of the state: only to be quicker
 };
 
 // Takes a copy of the cartridge and turns the machine on. False, with why, when it isn't one.

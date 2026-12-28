@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Magnominus
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "vb/bus.h"
 #include "vb/parts.h"
 
 #include <stdio.h>
@@ -345,6 +346,86 @@ static void states(void) {
 	check(vb.s.sram[5] == 7 && !vb.s.wram[5], "a reset keeps the battery's RAM only");
 }
 
+static uint32_t any(uint32_t below) {
+	static uint32_t x = 2463534242;
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	return x % below;
+}
+
+// The recompiler asks for the program's fetches a run at a time (busRun), and what a run took is kept: that has to come
+// out as a halfword at a time does, whatever the bus was doing
+static void runs(void) {
+	static struct Vb one;
+	bool same = true, left = true;
+	unsigned over = 0;
+	vb.s.cpu.chcw = 0;
+	vb.s.cpu.clock = 0;
+	memset(&vb.s.bus, 0, sizeof vb.s.bus);
+	vb.s.bus.refresh = BUS_REFRESH;
+	uint64_t some[40];
+	uint32_t at = 0x07000000;
+	for (unsigned n = 0; n < sizeof some / sizeof *some; n++) {
+		some[n] = (uint64_t) any(2) << 60;
+		for (unsigned i = 0, count = 1 + any(15); i < count; i++) {
+			some[n] |= (uint64_t) (any(8) ? 1 + any(3) : 1 + any(15)) << 4 * i;
+		}
+	}
+	for (unsigned n = 0; n < 2000000 && same && left; n++) {
+		struct V810* const c = &vb.s.cpu;
+		uint64_t const run = some[any(sizeof some / sizeof *some)];
+		if (c->clock > 300000) {
+			c->clock -= VB_FRAME;
+			busFrame(&vb.s.bus);
+		}
+		if (!any(64)) {
+			vb.s.ports.wcr ^= 1;
+		}
+		one.s.bus = vb.s.bus;
+		one.s.cpu = *c;
+		one.s.ports = vb.s.ports;
+		// A halfword at a time
+		int32_t own = 0;
+		uint32_t a = at;
+		for (uint64_t r = run & ~(UINT64_C(1) << 60); r; r >>= 4, a += 2) {
+			busProgram(&one, &one.s.cpu, a);
+			one.s.cpu.clock += (int32_t) (r & 15) - 1;
+			own += (int32_t) (r & 15) - 1;
+		}
+		int32_t const waited = one.s.cpu.clock - c->clock - own;
+		if (run >> 60) {
+			busJump(&one, &one.s.cpu);
+			one.s.cpu.clock += BUS_JUMP;
+			a = 0x07000000 + any(32) * 2;
+		}
+		// All at once, at times with too little left for it
+		int32_t const most = any(4) ? 100000 : (int32_t) any(60);
+		struct VbBus const was = vb.s.bus;
+		int32_t const clock = c->clock, got = busRun(&vb, at, run, most);
+		if (waited > most) {
+			left = got == -1 && !memcmp(&was, &vb.s.bus, sizeof was) && c->clock == clock;
+			over++;
+			vb.s.bus = one.s.bus;
+		} else {
+			same = got == waited && !memcmp(&one.s.bus, &vb.s.bus, sizeof was) && c->clock == clock;
+		}
+		c->clock = one.s.cpu.clock;
+		at = a > 0x07000400 ? 0x07000000 : a;
+		// And what comes between runs
+		if (!any(3)) {
+			busStore(&vb, c, 0x05000000, 4);
+		}
+		if (!any(3)) {
+			busLoad(&vb, c, 0x05000000, 2);
+		}
+		c->clock += any(6) ? 0 : (int32_t) any(50);
+	}
+	check(same, "a run of program takes as long as its halfwords one by one, and leaves the bus the same");
+	check(left && over > 1000, "one that would take too long isn't begun");
+	vbReset(&vb);
+}
+
 int main(void) {
 	cartridge();
 	program();
@@ -356,6 +437,7 @@ int main(void) {
 	sound();
 	channels();
 	states();
+	runs();
 	vbFree(&vb);
 	static uint8_t const another[VB_ROM_LEAST];
 	const char* why = NULL;
