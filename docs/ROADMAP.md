@@ -167,7 +167,8 @@ depend on what its instructions work out, so they're asked for a run at a time, 
 time in two million cases made at random. Where a return or a jump through a register went, no block was ever begun unless something
 else led there too: putting that right helps every program. Before and after on the RK3566, from
 the fifth second to the 26th: five of the heaviest go from 194, 210, 224, 179 and 336 frames a second to 212, 215, 332, 204 and 397, and six
-others gain 2 to 12%. The slowest seconds are 137 to 342, two of the eleven 3 or 4% lower than before and the rest higher. 122 of 122 are the same as before, and the same as the exact processor.
+others gain 2 to 12%. The slowest seconds are 137 to 342, two of the eleven 3 or 4% lower than before and the rest higher. The game that fills
+memory as it starts does its first two seconds at 123 or more, where it was 86 to 92. 122 of 122 are the same as before, and the same as the exact processor.
 
 `jitlock` compares the recompiler with the instructions alone, frame by
 frame: 122 of 122 the same on x86, and eight of eight on AArch64 and ARMv7.
