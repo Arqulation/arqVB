@@ -107,7 +107,14 @@ x86, AArch64 and ARMv7 came out the same, and the sanitizers found nothing (gcc 
 statically, on a machine that isn't the desktop). rcheevos' own code finds all its 128 KB at the right addresses. In the
 app, rewinding shows the same pictures in reverse and playing on shows them again, with run-ahead (2 frames) and
 without; and two copies of it played 25 seconds of netplay on one machine with no state differing at its checks. An AArch64
-handheld and an x86-64 laptop did the same over a home network, ordinary and with Link Mode, 22 seconds each. Left: a real
+handheld and an x86-64 laptop did the same over a home network, ordinary and with Link Mode, 22 seconds each.
+
+`aheadtest` does with the core what frontends do: run-ahead of 1 to 4 frames, a second core given the first one's states,
+netplay going back over frames guessed wrong, states cut short or of another game, damaged ones, resets and new starts, with
+one console and two. All 122 games and test programs give the pictures, sound and states of a game simply played, and the
+sanitizers find nothing. A frame run ahead or gone back over makes no picture or sound (the frontend says which are wanted):
+14 to 32% less time each. An eye that isn't shown isn't drawn either, and black is written without looking its colour up,
+which on a little core gives 6 to 23% more frames a second. A damaged zip or 7z is refused by its checksum. Left: a real
 set, which needs an account.
 
 ## 5. Speed

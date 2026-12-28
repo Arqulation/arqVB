@@ -57,8 +57,12 @@ void lookDraw(const struct VbLook* look, uint8_t (*pictures)[VB_HEIGHT][VB_WIDTH
 				break;
 			case LOOK_OVER:
 				if (part) {
-					for (int x = 0; x < VB_WIDTH; x++) {
-						to[y * width + x] |= colours[from[x]];
+					for (int x = 0; x < VB_WIDTH; x += 8) {
+						uint64_t eight;
+						memcpy(&eight, from + x, 8);
+						for (int i = x; eight && i < x + 8; i++) {
+							to[y * width + i] |= colours[from[i]];
+						}
 					}
 					break;
 				}
@@ -66,8 +70,17 @@ void lookDraw(const struct VbLook* look, uint8_t (*pictures)[VB_HEIGHT][VB_WIDTH
 			default: {
 				int const row = look->layout == LOOK_ABOVE ? y + part * VB_HEIGHT : look->layout == LOOK_LINES ? y * 2 + part : y;
 				uint32_t* const out = to + row * width + (look->layout == LOOK_BESIDE ? part * VB_WIDTH : 0);
-				for (int x = 0; x < VB_WIDTH; x++) {
-					out[x] = colours[from[x]];
+				for (int x = 0; x < VB_WIDTH; x += 8) {
+					// Most of a picture is black, whatever the colours
+					uint64_t eight;
+					memcpy(&eight, from + x, 8);
+					if (!eight) {
+						memset(out + x, 0, 8 * sizeof *out);
+						continue;
+					}
+					for (int i = x; i < x + 8; i++) {
+						out[i] = colours[from[i]];
+					}
 				}
 				break;
 			}

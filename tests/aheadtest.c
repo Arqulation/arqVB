@@ -215,6 +215,8 @@ int main(int argc, char** argv) {
 		was[i].state = stateNow(&c);
 	}
 
+	printf("played %016llX ", (unsigned long long) sum(1, was, (size_t) frames * sizeof *was));
+
 	// The same from a new start, each frame's state made and put back at once, at an address that isn't even
 	start(&c, &game);
 	for (int i = 0; i < frames; i++) {
@@ -314,6 +316,16 @@ int main(int argc, char** argv) {
 		}
 		kept[at] ^= 0x10;
 	}
+	// The second console's size and header, where there is one: after the first's 16 bytes and what they say follows
+	uint32_t body;
+	memcpy(&body, kept + 12, 4);
+	for (size_t at = 16 + body; at < size && at < 16 + body + 20; at++) {
+		kept[at] ^= 0x10;
+		if (c.restore(kept, size)) {
+			fail("a state with byte %zu of the second console's header changed was taken", at - 16 - body);
+		}
+		kept[at] ^= 0x10;
+	}
 	if (stateNow(&c) != before) {
 		fail("a refused state changed the machine");
 	}
@@ -365,7 +377,36 @@ int main(int argc, char** argv) {
 	}
 	printf("%s: ms: frame %.3f, unseen %.3f, save %.3f, load %.3f, with 1 ahead %.3f; state %zu bytes\n", failures ? "WRONG" : "right",
 		shown, unseen, saving, restoring, (now() - t) / TIMES, size);
+	// Damaged states that get past the header: nothing right is asked of them, but that the core is still there after
+	uint32_t seed = 1;
+	for (int round = 0; round < 60; round++) {
+		c.restore(kept, size);
+		memcpy(state, kept, size);
+		for (int n = 0; n < 30; n++) {
+			seed = seed * 1664525 + 1013904223;
+			uint32_t const r = seed >> 4;
+			// The registers of either console mostly, and the cable's at the end
+			size_t const at = n % 3 == 0 ? r % size : n % 3 == 1 ? size - 1 - r % 2048 : (r & 1 ? size / 2 : 16) + r / 2 % 1400;
+			state[at] = (uint8_t) (seed >> 24);
+		}
+		if (c.restore(state, size)) {
+			frame(&c, down(round), 3);
+			frame(&c, 0, 3);
+		}
+	}
+	if (!c.restore(kept, size) || stateNow(&c) != before) {
+		fail("the machine after damaged states");
+	}
+	for (int i = 0; i < 5; i++) {
+		start(&c, &game);
+		frame(&c, down(0), 3);
+		if (picture != was[0].picture || sound != was[0].sound || stateNow(&c) != was[0].state) {
+			fail("start %d after damaged states", i);
+		}
+	}
 	c.unload();
 	c.deinit();
+	free(state);
+	free(kept);
 	return failures != 0;
 }

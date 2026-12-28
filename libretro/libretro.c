@@ -639,7 +639,7 @@ void retro_run(void) {
 }
 
 // The first game in an archive, for the caller to free
-static uint8_t* unpack(const char* archive, size_t* size) {
+static uint8_t* unpack(const char* archive, size_t* size, const char** why) {
 	struct string_list* const games = file_archive_get_file_list(archive, EXTENSIONS);
 	char inner[4096];
 	void* data = NULL;
@@ -647,6 +647,13 @@ static uint8_t* unpack(const char* archive, size_t* size) {
 	if (games && games->size &&
 		(size_t) snprintf(inner, sizeof inner, "%s#%s", archive, games->elems[0].data) < sizeof inner) {
 		file_archive_compressed_read(inner, &data, NULL, &length);
+		// (An archive needn't have the checksum)
+		uint32_t const sum = data && length > 0 ? file_archive_get_file_crc32(inner) : 0;
+		if (sum && sum != (uint32_t) crc32(0, data, (uInt) length)) {
+			*why = "the archive is damaged";
+			free(data);
+			data = NULL;
+		}
 	}
 	if (games) {
 		string_list_free(games);
@@ -663,12 +670,12 @@ static bool loadCartridge(const struct retro_game_info* game, const char** why) 
 	uint8_t* own = NULL;
 	const uint8_t* data = game->data;
 	size_t size = game->size;
+	*why = "it can't be read";
 	if (game->path && (arqHasExtension(game->path, "zip") || arqHasExtension(game->path, "7z"))) {
-		data = own = unpack(game->path, &size);
+		data = own = unpack(game->path, &size, why);
 	} else if (!data && game->path) {
 		data = own = arqReadFile(game->path, &size);
 	}
-	*why = "it can't be read";
 	if (own) {
 		// (The frontend sees to the patches of a game it reads itself)
 		void* patched = own;
@@ -831,10 +838,15 @@ bool retro_unserialize(const void* data, size_t size) {
 	if (!vb.rom || size < retro_serialize_size() || memcmp(data, header, 16)) {
 		return false;
 	}
+	// The second console's comes after it and its size, and begins the same: looked at before anything changes
+	size_t const own = 16 + sizeof vb.s;
+	uint32_t const second = (uint32_t) own;
+	if (arqPairRunning() && (memcmp((const uint8_t*) data + own, &second, 4) || memcmp((const uint8_t*) data + own + 4, header, 16))) {
+		return false;
+	}
 	linkState(environ_cb);
 	memcpy(&vb.s, (const uint8_t*) data + 16, sizeof vb.s);
 	vbLoaded(&vb);
-	size_t const own = 16 + sizeof vb.s;
 	return !arqPairRunning() || arqPairLoad((const uint8_t*) data + own, size - own);
 }
 

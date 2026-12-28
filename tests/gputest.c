@@ -158,6 +158,9 @@ int main(int argc, char** argv) {
 		if (random) {
 			randomScene(i);
 		} else {
+			// The eye a view leaves out isn't asked for, as in the core, and before it neither is
+			const struct VbLook* const next = &looks[(i / 7) % VIEWS];
+			vb.unseen = i % 7 == 6 && i != at ? 3 : i % 7 || i == at || next->layout != LOOK_ONE ? 0 : (uint8_t) (1 << !next->eye[0]);
 			vbRun(&vb, i < 200 || i % 50 > 6 ? 0 : i % 100 < 50 ? VB_PAD_START : VB_PAD_A);
 		}
 		if (!random && i % 7 && i != at) {
