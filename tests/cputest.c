@@ -2,11 +2,12 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
-// Programs made at random, run by the instructions alone, by the recompiler and by its operations: after every frame the
-// whole machine has to be the same. They run from the ROM and from the RAM, where they write over themselves, with the
-// cache on or off, with timers, interrupts, exceptions and states loaded on the way.
+// Programs made at random, run by the instructions alone, by the recompiler and by its operations: after every slice of
+// some thousand clocks the whole machine has to be the same. They run from the ROM and from the RAM, where they write
+// over themselves, with the cache on or off, with timers, interrupts, exceptions and states loaded on the way. A slice
+// starts somewhere in the program, often with other registers, as programs like these soon stop or go round in circles.
 //
-//     cputest [first seed [how many [frames]]]
+//     cputest [first seed [how many [slices]]]
 
 #include "vb/vb.h"
 
@@ -14,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { ROM = 1 << 20, CODE = 6000, WAYS = 3 };
+enum { ROM = 1 << 20, CODE = 1600, WAYS = 3, ENTRIES = 24 };
 
 static struct Vb vb[WAYS];
 static const char* const ways[WAYS] = { "0", "1", "2" };
@@ -76,12 +77,12 @@ static void instruction(void) {
 	} else if (kind < 92) {
 		int const by = below(3) ? 2 + (int) below(40) : -(int) below(60);
 		half(0x8000 | below(16) << 9 | ((uint32_t) by * 2 & 0x1FF));
-	} else if (kind < 94) {
+	} else if (kind < 93) {
 		int const by = 4 + (int) below(200);
 		half((0x2A + below(2)) << 10);
 		half((uint32_t) by & ~1u);
 	} else if (kind < 95) {
-		half(6 << 10 | (below(3) ? 26 + below(2) : 31));
+		half(6 << 10 | (below(2) ? 26 + below(2) : 31));
 	} else if (kind < 98) {
 		// Floating point and the console's own
 		static const uint8_t codes[] = { 0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
@@ -164,9 +165,35 @@ static void make(void) {
 	half(6 << 10 | 28);
 }
 
+static uint32_t entries[ENTRIES];
+
+// Somewhere to go on from, the same for all
+static void restart(void) {
+	struct V810 c = vb[0].s.cpu;
+	bool const all = below(4);
+	for (unsigned r = 1; r < 32 && all; r++) {
+		static const uint32_t places[] = { 0x05000000, 0x05000400, 0x05000200, 0x05004000, 0x07000400, 0x00020000, 0x0005F800, 0x02000000 };
+		c.r[r] = r < 20 || r > 27 ? number() : r < 26 ? places[r < 23 ? r - 20 : below(8)] + below(64) * 4 : r == 26 ? 0x07000200 + below(CODE / 2) * 2 : 0x05000000 + below(CODE / 2) * 2;
+	}
+	// Where a JMP may go: to a program, sometimes by an address with other top bits, or nowhere
+	static const uint32_t odd[] = { 0, 0x80000000, 0x90000000, 0x10000000, 0x20000000, 0xA0000000, 0x08000000 };
+	c.r[31] = below(12) ? entries[below(ENTRIES)] ^ (below(4) ? 0 : odd[below(7)]) : odd[below(7)];
+	c.r[26] = below(6) ? c.r[26] : entries[below(ENTRIES)] ^ odd[below(7)];
+	c.pc = entries[below(ENTRIES)];
+	c.psw = below(16) | (below(3) ? 0 : V810_ID) | (below(12) ? 0 : V810_EP) | below(4) << 16;
+	c.chcw = below(6) ? 2 : 0;
+	c.adtre = below(8) ? 0 : entries[below(ENTRIES)] + 4;
+	c.psw |= below(20) ? 0 : V810_AE;
+	c.halted = c.dead = c.nmi = false;
+	c.clock = VB_FRAME - 1000 - (int32_t) below(6000);
+	for (int w = 0; w < WAYS; w++) {
+		vb[w].s.cpu = c;
+	}
+}
+
 int main(int argc, char** argv) {
 	uint32_t const first = argc > 1 ? (uint32_t) atoi(argv[1]) : 1;
-	int const many = argc > 2 ? atoi(argv[2]) : 200, frames = argc > 3 ? atoi(argv[3]) : 6;
+	int const many = argc > 2 ? atoi(argv[2]) : 100, slices = argc > 3 ? atoi(argv[3]) : 300;
 	int bad = 0;
 	static struct VbState kept;
 	for (uint32_t s = first; s < first + (uint32_t) many; s++) {
@@ -185,21 +212,28 @@ int main(int argc, char** argv) {
 			}
 			memcpy(vb[w].s.wram, ram, VB_WRAM);
 		}
-		for (int i = 0; i < frames; i++) {
+		for (int n = 0; n < ENTRIES; n++) {
+			entries[n] = (n & 1 ? 0x05000000 : 0x07000200) + below(CODE / 2) * 2;
+		}
+		for (int i = 0; i < slices; i++) {
 			uint16_t const pad = (uint16_t) any();
-			if (i == 1) {
+			if (i) {
+				restart();
+			}
+			if (i % 40 == 20) {
 				kept = vb[0].s;
-			} else if (i == 4) {
+			} else if (i % 40 == 39) {
 				for (int w = 0; w < WAYS; w++) {
 					vb[w].s = kept;
 					vbLoaded(&vb[w]);
 				}
 			}
 			bool same = true;
+			uint32_t const from = vb[0].s.cpu.pc;
 			for (int w = 0; w < WAYS; w++) {
 				vbRun(&vb[w], pad);
 				if (w && memcmp(&vb[0].s, &vb[w].s, sizeof kept)) {
-					printf("seed %u frame %d, %s: at %08X, exactly %08X; psw %X and %X, clock %d and %d", s, i, w == 1 ? "recompiler" : "operations",
+					printf("seed %u slice %d from %08X, %s: at %08X, exactly %08X; psw %X and %X, clock %d and %d;", s, i, from, w == 1 ? "recompiler" : "operations",
 						vb[w].s.cpu.pc, vb[0].s.cpu.pc, vb[w].s.cpu.psw, vb[0].s.cpu.psw, vb[w].s.cpu.clock, vb[0].s.cpu.clock);
 					for (int r = 0; r < 32; r++) {
 						if (vb[w].s.cpu.r[r] != vb[0].s.cpu.r[r]) {
@@ -215,6 +249,9 @@ int main(int argc, char** argv) {
 				break;
 			}
 		}
+	}
+	for (int w = 0; w < WAYS; w++) {
+		vbFree(&vb[w]);
 	}
 	printf("%d programs, %d differ\n", many, bad);
 	return bad != 0;
