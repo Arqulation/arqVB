@@ -185,7 +185,13 @@ static void restart(void) {
 	c.adtre = below(8) ? 0 : entries[below(ENTRIES)] + 4;
 	c.psw |= below(20) ? 0 : V810_AE;
 	c.halted = c.dead = c.nmi = false;
-	c.clock = VB_FRAME - 1000 - (int32_t) below(6000);
+	if (!below(3)) {
+		// Words that the cache hasn't, which are a block's ways out too
+		for (unsigned n = 0; n < 128; n++) {
+			c.tag[n] = below(3) ? 0 : c.tag[n];
+		}
+	}
+	c.clock = VB_FRAME - (below(2) ? 1000 + (int32_t) below(6000) : 40 + (int32_t) below(400)); // (short ones end near a block's ways out)
 	for (int w = 0; w < WAYS; w++) {
 		vb[w].s.cpu = c;
 	}
