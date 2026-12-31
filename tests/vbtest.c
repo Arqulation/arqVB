@@ -66,6 +66,8 @@ static void extras(void) {
 	check(!(vb.s.cpu.psw & V810_ID), "CLI");
 	instruction(0x1E << 10, 0x1A << 10);
 	check(vb.s.cpu.psw & V810_ID, "SEI");
+	instruction(0x1D << 10 | 2 << 5 | 6, 0x1A << 10);
+	check(r[2] == 0x5346, "the processor's number (PIR) is the Virtual Boy's");
 }
 
 static uint32_t port(uint32_t a) {

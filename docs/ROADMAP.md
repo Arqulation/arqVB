@@ -27,6 +27,10 @@ The Sacred Tech Scroll (May 2026), the Programmers Manual 0.521, Nintendo's 1995
 V810 manuals, and the test programs. The VIP's
 drawing time is from measurements on a console: skyfloogle.github.io/vip-timing. Not copied here.
 
+Pizza Gauntlet (git.virtual-boy.com/PVB/pizza-gauntlet), a test program for the processor with 695 places to stop at a wrong
+result, passes on x86-64 and AArch64, plain, recompiled and in blocks, but for one: it wants 9001 of 9000.5 (CVT.SW), and arqVB gives
+9000, the even one, as IEEE 754's "toward nearest" does. It found the processor's number (PIR) wrong, which was the PC-FX's.
+
 ## What no document says
 
 Each is a guess in the code, to be measured on a console or worked out from what programs need:

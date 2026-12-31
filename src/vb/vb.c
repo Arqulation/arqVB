@@ -258,6 +258,7 @@ APART int32_t jumpApart(struct Vb* vb, const struct V810* c) {
 #define V810_UNCACHED busProgram
 #define V810_JUMP_CLOCKS jumpApart
 #define V810_SYSTEM_CLOCKS 8 // the scroll's; NEC's tables leave the two out
+#define V810_PIR 0x5346      // the scroll's too
 #define V810_FETCH(m, c, a) load(m, a, 2)
 #define V810_LD8(m, c, a) loadApart(m, c, a, 1)
 #define V810_LD16(m, c, a) loadApart(m, c, a, 2)
