@@ -227,7 +227,7 @@ Looked at on 2026-12-26 for what they offer, not for code: Beetle VB, Red Viper,
 Left out on purpose: VR headsets, colour packs and colouring by depth, sound tracks from files, colour consoles that
 never were, and a debugger. The picture is always the console's 50 Hz.
 
-## Defaults that may change
+## Defaults
 
 - What the picture shows by default: the left eye in red.
 - Where the second D-pad goes on a handheld: the right stick.
