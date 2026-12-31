@@ -180,6 +180,13 @@ memory as it starts does its first two seconds at 123 or more, where it was 86 t
 `jitlock` compares the recompiler with the instructions alone, frame by
 frame: 122 of 122 the same on x86, and eight of eight on AArch64 and ARMv7.
 
+Where a system gives no memory for code, the recompiler's blocks are rows of operations instead, which one C function goes
+through (`ARQ_VB_JIT=2` has it do that anywhere; Arqulators' `docs/V810.md`). On the RK3566 seven programs ran 1.5 to 2.2
+times as fast as with the instructions alone, about as fast as with the recompiler. `cputest` compares all three by
+programs made at random, a slice of the clock at a time. It also found two faults that release 0.1's recompiler has: a
+block didn't go when only the instruction after it changed, and a jump to an address with odd top bits could find another
+address's block.
+
 ## The GPU renderer
 
 OpenGL or Vulkan, at 1 to 8 times the console's resolution (`src/gpu`, on Arqulators' gfx). The machine still draws its
