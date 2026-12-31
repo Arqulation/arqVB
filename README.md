@@ -41,7 +41,9 @@ about 240 to 940 frames a second; the console shows 50.
 
 - Nobody has compared it with a console side by side: timing comes from documents and from others' published
   measurements. docs/ROADMAP.md lists each guess.
-- Three versions of one homebrew demo show nothing.
+- Three versions of one homebrew demo show nothing: its timer goes off long before the demo is ready for it, which should stop it
+  on a console too.
+- In one homebrew game for two, both players have to start at least half a second apart. The game itself is the cause.
 - The Android app hasn't been tried on a device, nor the Rumble Pack with a real controller. RetroAchievements sets load in
   RetroArch, but earning one hasn't been tried, nor signing in from the app.
 

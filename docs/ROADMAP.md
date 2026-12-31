@@ -11,8 +11,10 @@ or the face buttons by an option. The first look, on 2026-12-26: of the library 
 all, 113 showed a picture within 1500 frames. Of the nine others, four waited for the end of a drawing that
 had been turned on in the same write as its reset, which works now; and
 three are versions of one demo. It turns a 10 ms timer on, clears about 12 KB of RAM with the cache off, and only then says
-where its interrupts go: by the bus's clocks here the first one comes too early, and nothing acknowledges it. A
-console may well stop there too; nobody has said. Of the other two,
+where its interrupts go, 360 to 420 ms later. Fetching the program for that clearing takes over 18 ms by itself, so
+no error in the bus's clocks explains it. The timer asks until it's answered, which the demo's handler doesn't do yet, and
+the MiSTer core, made from tests on a console, takes the next interrupt before the instruction that RETI returns to: the
+demo never gets on. A console should stop there too, though nobody has said they saw it. Of the other two,
 one waits for a second console on the link cable, and so does the other, by the same author: with Link Mode they find each
 other and swap bytes, and both show pictures. Two golf games
 that stopped at a dim logo wait for frame buffer 0 to be shown with drawing off, which settled when the buffers swap: as a
@@ -206,8 +208,11 @@ transfer starts and is there 1,400 clocks later; the console that waits for the 
 the other's when the last bit is through, at 3,200 clocks. The two control lines take 1,400 clocks as well, where the
 wire takes next to none. `linktest` swaps 1,240 bytes each way between two consoles, on x86, AArch64 and ARMv7, the same
 every time. Two programs for two players find each other and swap 170 to 300 bytes in 60 seconds, nearly
-all of them answered, when the players press at different times; pressed at the same instant both start as the one with the clock, and
-neither hears the other. Only the 11 programs that were dark at one moment were watched for this, so others may use the port too. With Link Mode on, 106 of 106 programs of the library replay
+all of them answered. The two consoles run in step here, which real ones never do, so a button both players press in the same
+frame would have both start as the one with the clock, and neither hear the other: for player 2 it comes a frame later
+(`linkPad`). In one of the two, players who press within 17 frames of each other still both end up waiting for the other's clock.
+That's the program: its two copies choose the same part and send at once, and it ends so whatever byte is
+received. Only the 11 programs that were dark at one moment were watched for this, so others may use the port too. With Link Mode on, 106 of 106 programs of the library replay
 their states exactly. On a fast handheld (not the RK3566) two consoles run at 190 to 200 frames a second. States hold both consoles, and two copies of the app play it over netplay on one machine. Turning it on needs
 a new start or a reset. The second console's battery RAM is kept as `game.2.srm`
 in the save folder, read when it starts and written when it has changed; not over netplay, where that console may be somebody else's. One console on each device isn't

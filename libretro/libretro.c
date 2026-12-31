@@ -609,12 +609,12 @@ void retro_run(void) {
 	for (int i = 0; i < cheatCount; i++) {
 		vbPoke(&vb, cheats[i].at, cheats[i].value, cheats[i].size);
 	}
-	uint16_t const pad = readPad();
+	uint16_t const pad = linkPad(readPad());
 	arqCableFrameBegin();
 	// Of two consoles, one may be all that shows
 	bool const pair = arqPairRunning(), pictures = wanted & RETRO_AV_ENABLE_VIDEO, sounds = wanted & RETRO_AV_ENABLE_AUDIO;
 	linkFrame(input_state_cb, (pictures && screens != SCREENS_FIRST ? RETRO_AV_ENABLE_VIDEO : 0) |
-		(sounds && screens == SCREENS_SECOND ? RETRO_AV_ENABLE_AUDIO : 0));
+		(sounds && screens == SCREENS_SECOND ? RETRO_AV_ENABLE_AUDIO : 0), pad);
 	vb.unseen = !pictures || (pair && screens == SCREENS_SECOND) ? 3 : look.layout == LOOK_ONE ? (uint8_t) (1 << !look.eye[0]) : 0;
 	vbRun(&vb, pad);
 	arqCableFrameEnd();

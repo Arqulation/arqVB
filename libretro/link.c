@@ -16,14 +16,20 @@ RETRO_API void retro_arq_vb_together(struct ArqCableShared* shared, unsigned sid
 
 // And what it wants of the next frame
 int linkWanted = -1;
+static uint16_t otherPressed; // what player 1 has just pressed
 
-RETRO_API void retro_arq_vb_wanted(int wanted) {
+RETRO_API void retro_arq_vb_wanted(int wanted, uint16_t pressed) {
 	linkWanted = wanted;
+	otherPressed = pressed;
+}
+
+uint16_t linkPad(uint16_t pad) {
+	return pad & ~(pad & ~linkConsole()->s.pad & otherPressed);
 }
 
 #if defined(ARQ_VB_PAIR)
 ARQ_PAIR_CORE(arq_vb_together);
-void arqpair_retro_arq_vb_wanted(int);
+void arqpair_retro_arq_vb_wanted(int, uint16_t);
 
 static const char* pairOption(const char* key) {
 	return !strcmp(key, "arq_vb_link_mode") ? "off" : !strcmp(key, "arq_vb_rumble") ? "disabled" : NULL;
@@ -115,11 +121,11 @@ void linkStop(void) {
 	}
 }
 
-void linkFrame(retro_input_state_t input, int wanted) {
+void linkFrame(retro_input_state_t input, int wanted, uint16_t pad) {
 	if (!arqPairRunning()) {
 		return;
 	}
-	arqpair_retro_arq_vb_wanted(wanted);
+	arqpair_retro_arq_vb_wanted(wanted, pad & ~linkConsole()->s.pad);
 	for (unsigned i = 0; i < 16; i++) {
 		buttons[i] = input(1, RETRO_DEVICE_JOYPAD, 0, i);
 	}
@@ -152,7 +158,8 @@ void linkState(retro_environment_t environment) {
 	(void) environment;
 }
 
-void linkFrame(retro_input_state_t input, int wanted) {
+void linkFrame(retro_input_state_t input, int wanted, uint16_t pad) {
+	(void) pad;
 	(void) wanted;
 	(void) input;
 }
