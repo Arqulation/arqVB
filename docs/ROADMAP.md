@@ -6,8 +6,8 @@ An emulator of Nintendo's Virtual Boy.
 
 Games show pictures and take input: the V810 with the Virtual Boy's own instructions, the timer, the pad's
 port, the VIP with every kind of world, and battery RAM. The sound chip plays all six channels.
-The second D-pad is the right stick,
-or the face buttons by an option. The first look, on 2026-12-26: of the library and the test programs, 122 in
+The second D-pad is the right stick, and the face buttons while R2 is held (as arqN64 has its C buttons),
+or the face buttons all the time by an option. The first look, on 2026-12-26: of the library and the test programs, 122 in
 all, 113 showed a picture within 1500 frames. Of the nine others, four waited for the end of a drawing that
 had been turned on in the same write as its reset, which works now; and
 three are versions of one demo. It turns a 10 ms timer on, clears about 12 KB of RAM with the cache off, and only then says
@@ -230,7 +230,7 @@ never were, and a debugger. The picture is always the console's 50 Hz.
 ## Defaults
 
 - What the picture shows by default: the left eye in red.
-- Where the second D-pad goes on a handheld: the right stick.
+- Where the second D-pad goes on a handheld: the right stick, and the face buttons while R2 is held.
 
 ## In RetroArch, with achievements
 

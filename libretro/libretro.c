@@ -43,6 +43,7 @@ static struct VbLook look;
 static bool squeezed; // both pictures in the shape of one
 static int scale = 1; // of the picture the GPU draws
 static bool faceButtons; // the second D-pad is the face buttons, and A and B the shoulders
+static bool facesHeld; // with R2 held the face buttons are the second D-pad, and not A and B
 static bool opposites; // both ways of a D-pad at once get through
 static bool blends; // each picture with the one before
 static bool blendable; // there's one before, of this game's and just shown
@@ -128,6 +129,12 @@ static struct retro_core_option_v2_definition optionDefinitions[] = {
 		NULL, "input",
 		{ { "stick", "Right Stick" }, { "buttons", "Face Buttons" }, { NULL, NULL } },
 		"stick" },
+	{ "arq_vb_face_pad", "Right D-Pad on Face Buttons", NULL,
+		"Holding R2, the four face buttons are the right D-pad in their places, and not A and B. With Right D-Pad on Right "
+		"Stick only: on Face Buttons they always are.",
+		NULL, "input",
+		{ { "enabled", "R2 + Face Buttons" }, { "disabled", "Off" }, { NULL, NULL } },
+		"enabled" },
 	{ "arq_vb_opposites", "Opposite Directions", NULL,
 		"Lets left and right, or up and down, be down at once on a D-pad. The console's own can't be, and some games go wrong.",
 		NULL, "input",
@@ -317,12 +324,16 @@ static const struct Button buttons[2][BUTTONS] = {
 };
 
 static void describeInputs(void) {
-	static struct retro_input_descriptor descriptors[2 * (BUTTONS + 2) + 1];
+	static struct retro_input_descriptor descriptors[2 * (BUTTONS + 3) + 1];
 	int n = 0;
 	for (unsigned port = 0; port < (arqPairRunning() ? 2 : 1); port++) {
 		for (int i = 0; i < BUTTONS && buttons[faceButtons][i].button; i++) {
 			const struct Button* const b = &buttons[faceButtons][i];
 			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, b->id, b->name };
+		}
+		if (facesHeld) {
+			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,
+				"Face Buttons as Right D-Pad (Hold)" };
 		}
 		descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
 			RETRO_DEVICE_ID_ANALOG_X, "Right D-Pad Left and Right" };
@@ -339,6 +350,14 @@ static uint16_t readPad(void) {
 	for (int i = 0; i < BUTTONS && buttons[faceButtons][i].button; i++) {
 		const struct Button* const b = &buttons[faceButtons][i];
 		pad |= input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, b->id) ? b->button : 0;
+	}
+	if (facesHeld && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2)) {
+		pad &= (uint16_t) ~(VB_PAD_A | VB_PAD_B);
+		for (int i = 0; i < BUTTONS; i++) {
+			const struct Button* const b = &buttons[1][i];
+			bool const way = b->button & (VB_PAD_RIGHT_UP | VB_PAD_RIGHT_DOWN | VB_PAD_RIGHT_LEFT | VB_PAD_RIGHT_RIGHT);
+			pad |= way && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, b->id) ? b->button : 0;
+		}
 	}
 	int const x = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X);
 	int const y = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
@@ -449,6 +468,7 @@ static void readOptions(void) {
 	narrow = width < 0 || width > 100 ? 0 : (100 - width) / 25;
 	blends = optionIs(environ_cb, "arq_vb_blend", "enabled");
 	faceButtons = optionIs(environ_cb, "arq_vb_right_pad", "buttons");
+	facesHeld = !faceButtons && optionIs(environ_cb, "arq_vb_face_pad", "enabled");
 	opposites = optionIs(environ_cb, "arq_vb_opposites", "enabled");
 }
 
@@ -466,14 +486,14 @@ static void changeOptions(void) {
 	optionsForget();
 	arqPairOptionsChanged();
 	struct retro_game_geometry const was = geometry();
-	bool const face = faceButtons;
+	bool const face = faceButtons, hold = facesHeld;
 	blendable = false; // (the picture before may lack an eye that shows now)
 	readOptions();
 	struct retro_game_geometry now = geometry();
 	if (memcmp(&now, &was, sizeof now)) {
 		environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &now);
 	}
-	if (faceButtons != face) {
+	if (faceButtons != face || facesHeld != hold) {
 		describeInputs();
 	}
 }

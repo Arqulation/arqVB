@@ -6,10 +6,12 @@
 
 #include "../libretro/libretro.c"
 
-static const char* chosen[4][2] = { { "arq_vb_view" }, { "arq_vb_glasses" }, { "arq_vb_colour" }, { "arq_vb_right_pad" } };
+static const char* chosen[5][2] = { { "arq_vb_view" }, { "arq_vb_glasses" }, { "arq_vb_colour" }, { "arq_vb_right_pad" },
+	{ "arq_vb_face_pad", "enabled" } };
 static bool changed;
 static unsigned geometries;
 static int held = -1, stickX, stickY;
+static bool r2;
 static int wrong;
 
 static void check(bool good, const char* what, unsigned got, unsigned wanted) {
@@ -23,7 +25,7 @@ static bool environment(unsigned command, void* data) {
 	switch (command) {
 	case RETRO_ENVIRONMENT_GET_VARIABLE: {
 		struct retro_variable* const v = data;
-		for (int i = 0; i < 4; i++) {
+		for (int i = 0; i < 5; i++) {
 			if (!strcmp(v->key, chosen[i][0])) {
 				v->value = chosen[i][1];
 			}
@@ -46,7 +48,7 @@ static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id
 	if (device == RETRO_DEVICE_ANALOG && index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
 		return (int16_t) (id == RETRO_DEVICE_ID_ANALOG_X ? stickX : stickY);
 	}
-	return port == 0 && device == RETRO_DEVICE_JOYPAD && (int) id == held;
+	return port == 0 && device == RETRO_DEVICE_JOYPAD && ((int) id == held || (r2 && id == RETRO_DEVICE_ID_JOYPAD_R2));
 }
 
 static void choose(const char* view, const char* glasses, const char* colour, const char* pad) {
@@ -81,6 +83,21 @@ static void pads(const char* layout, const uint16_t wanted[16]) {
 	}
 	stickX = stickY = 0;
 	check(all == 0xFFFC, "all the buttons", all, 0xFFFC);
+}
+
+// Every button with R2 held too
+static void padsWithR2(const char* layout, const char* option, const uint16_t wanted[16]) {
+	chosen[4][1] = option;
+	choose("left", "red_cyan", "red", layout);
+	r2 = true;
+	for (held = 0; held < 16; held++) {
+		char what[64];
+		snprintf(what, sizeof what, "%s, R2 %s, button %d", layout, option, held);
+		check(readPad() == wanted[held], what, readPad(), wanted[held]);
+	}
+	held = -1;
+	r2 = false;
+	chosen[4][1] = "enabled";
 }
 
 static const uint32_t* shown;
@@ -118,6 +135,15 @@ int main(void) {
 	pads("buttons", (const uint16_t[16]) { VB_PAD_RIGHT_DOWN, VB_PAD_RIGHT_LEFT, VB_PAD_SELECT, VB_PAD_START, VB_PAD_LEFT_UP,
 		VB_PAD_LEFT_DOWN, VB_PAD_LEFT_LEFT, VB_PAD_LEFT_RIGHT, VB_PAD_RIGHT_RIGHT, VB_PAD_RIGHT_UP, VB_PAD_B, VB_PAD_A, VB_PAD_L,
 		VB_PAD_R, 0, 0 });
+	padsWithR2("stick", "enabled", (const uint16_t[16]) { VB_PAD_RIGHT_DOWN, VB_PAD_RIGHT_LEFT, VB_PAD_SELECT, VB_PAD_START,
+		VB_PAD_LEFT_UP, VB_PAD_LEFT_DOWN, VB_PAD_LEFT_LEFT, VB_PAD_LEFT_RIGHT, VB_PAD_RIGHT_RIGHT, VB_PAD_RIGHT_UP, VB_PAD_L,
+		VB_PAD_R, 0, 0, 0, 0 });
+	padsWithR2("stick", "disabled", (const uint16_t[16]) { VB_PAD_B, 0, VB_PAD_SELECT, VB_PAD_START, VB_PAD_LEFT_UP,
+		VB_PAD_LEFT_DOWN, VB_PAD_LEFT_LEFT, VB_PAD_LEFT_RIGHT, VB_PAD_A, 0, VB_PAD_L, VB_PAD_R, 0, 0, 0, 0 });
+	enum { R = VB_PAD_R };
+	padsWithR2("buttons", "enabled", (const uint16_t[16]) { R | VB_PAD_RIGHT_DOWN, R | VB_PAD_RIGHT_LEFT, R | VB_PAD_SELECT,
+		R | VB_PAD_START, R | VB_PAD_LEFT_UP, R | VB_PAD_LEFT_DOWN, R | VB_PAD_LEFT_LEFT, R | VB_PAD_LEFT_RIGHT,
+		R | VB_PAD_RIGHT_RIGHT, R | VB_PAD_RIGHT_UP, R | VB_PAD_B, R | VB_PAD_A, R | VB_PAD_L, R, R, R });
 	show("left", "red_cyan", "red", VB_WIDTH, VB_HEIGHT, 0xFF0000, 0xFF0000);
 	show("right", "red_cyan", "white", VB_WIDTH, VB_HEIGHT, 0x808080, 0x808080);
 	show("glasses", "red_cyan", "white", VB_WIDTH, VB_HEIGHT, 0xFF8080, 0xFF8080);
