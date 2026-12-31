@@ -235,21 +235,36 @@ static __attribute__((noinline)) void again(struct Vb* vb, struct V810* c, uint3
 #define V810_AGAIN again
 #endif
 
+// The bus, apart from the instructions' loop. The recompiler takes steps in that too, and copies of the bus in it, which
+// the compiler makes or doesn't by how much else is in the file, made it slower
+#define APART static __attribute__((noinline))
+APART uint32_t loadApart(struct Vb* vb, struct V810* c, uint32_t a, unsigned size) {
+	return loadClocks(vb, c, a, size);
+}
+
+APART void storeApart(struct Vb* vb, struct V810* c, uint32_t a, uint32_t v, unsigned size) {
+	storeClocks(vb, c, a, v, size);
+}
+
+APART int32_t jumpApart(struct Vb* vb, const struct V810* c) {
+	return busJump(vb, c);
+}
+
 // Ports and memory are one space here
 #define V810_NAME(x) cpu##x
 #define V810_BUS struct Vb
 #define V810_OWN_BUS
 #define V810_BEGIN busBegin
 #define V810_UNCACHED busProgram
-#define V810_JUMP_CLOCKS busJump
+#define V810_JUMP_CLOCKS jumpApart
 #define V810_SYSTEM_CLOCKS 8 // the scroll's; NEC's tables leave the two out
 #define V810_FETCH(m, c, a) load(m, a, 2)
-#define V810_LD8(m, c, a) loadClocks(m, c, a, 1)
-#define V810_LD16(m, c, a) loadClocks(m, c, a, 2)
-#define V810_LD32(m, c, a) loadClocks(m, c, a, 4)
-#define V810_ST8(m, c, a, v) storeClocks(m, c, a, v, 1)
-#define V810_ST16(m, c, a, v) storeClocks(m, c, a, v, 2)
-#define V810_ST32(m, c, a, v) storeClocks(m, c, a, v, 4)
+#define V810_LD8(m, c, a) loadApart(m, c, a, 1)
+#define V810_LD16(m, c, a) loadApart(m, c, a, 2)
+#define V810_LD32(m, c, a) loadApart(m, c, a, 4)
+#define V810_ST8(m, c, a, v) storeApart(m, c, a, v, 1)
+#define V810_ST16(m, c, a, v) storeApart(m, c, a, v, 2)
+#define V810_ST32(m, c, a, v) storeApart(m, c, a, v, 4)
 #define V810_IN8 V810_LD8
 #define V810_IN16 V810_LD16
 #define V810_IN32 V810_LD32
@@ -331,7 +346,7 @@ static inline void jitAccess(struct Vb* vb, unsigned kind, unsigned variant) {
 #define V810JIT_MISSED busMissed
 #define V810JIT_JUMP_CLOCKS BUS_JUMP
 #define V810JIT_PROGRAM busRun
-#define V810JIT_JUMPED(m) ((void) busJump(m, &(m)->s.cpu))
+#define V810JIT_JUMPED(m) ((void) jumpApart(m, &(m)->s.cpu))
 // What busTake does when nothing else wants the bus
 #define V810JIT_BUS_AT(field) ((uint32_t) (offsetof(struct VbState, bus.field) - offsetof(struct VbState, cpu)))
 #define V810JIT_FREE_AT V810JIT_BUS_AT(free)
