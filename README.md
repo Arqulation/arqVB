@@ -27,8 +27,8 @@ RetroArch and others, and a standalone app for Linux and Android. It needs no BI
 - Cheats (`05001234:63`: an address and what to put there), soft patches, trimmed games, and the Rumble Pack that some
   homebrew games use.
 
-It recompiles the console's code for ARM64 and x86-64. On an RK3566 (Anbernic RG353M) the eight programs timed ran at
-about 240 to 940 frames a second; the console shows 50.
+It recompiles the console's code for ARM64 and x86-64, and runs it in blocks where a system doesn't allow that. On an RK3566
+(Anbernic RG353M) the programs timed ran at about 210 to 940 frames a second on average; the console shows 50.
 
 ## Files in a release
 

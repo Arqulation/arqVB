@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.13)
 project(arqVB C)
 
-set(ARQ_VB_VERSION 0.1)
+set(ARQ_VB_VERSION 1.0)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_EXTENSIONS ON)
