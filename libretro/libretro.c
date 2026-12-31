@@ -324,7 +324,7 @@ static const struct Button buttons[2][BUTTONS] = {
 };
 
 static void describeInputs(void) {
-	static struct retro_input_descriptor descriptors[2 * (BUTTONS + 3) + 1];
+	static struct retro_input_descriptor descriptors[2 * (BUTTONS + 5) + 1];
 	int n = 0;
 	for (unsigned port = 0; port < (arqPairRunning() ? 2 : 1); port++) {
 		for (int i = 0; i < BUTTONS && buttons[faceButtons][i].button; i++) {
@@ -335,6 +335,10 @@ static void describeInputs(void) {
 			descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,
 				"Face Buttons as Right D-Pad (Hold)" };
 		}
+		descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+			RETRO_DEVICE_ID_ANALOG_X, "Left D-Pad Left and Right" };
+		descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,
+			RETRO_DEVICE_ID_ANALOG_Y, "Left D-Pad Up and Down" };
 		descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
 			RETRO_DEVICE_ID_ANALOG_X, "Right D-Pad Left and Right" };
 		descriptors[n++] = (struct retro_input_descriptor) { port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT,
@@ -359,10 +363,17 @@ static uint16_t readPad(void) {
 			pad |= way && input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, b->id) ? b->button : 0;
 		}
 	}
-	int const x = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X);
-	int const y = input_state_cb(0, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y);
-	pad |= x < -PUSHED ? VB_PAD_RIGHT_LEFT : x > PUSHED ? VB_PAD_RIGHT_RIGHT : 0;
-	pad |= y < -PUSHED ? VB_PAD_RIGHT_UP : y > PUSHED ? VB_PAD_RIGHT_DOWN : 0;
+	// Each stick, pushed past halfway, is the D-pad on its side
+	static const struct { unsigned index; uint16_t left, right, up, down; } sticks[2] = {
+		{ RETRO_DEVICE_INDEX_ANALOG_LEFT, VB_PAD_LEFT_LEFT, VB_PAD_LEFT_RIGHT, VB_PAD_LEFT_UP, VB_PAD_LEFT_DOWN },
+		{ RETRO_DEVICE_INDEX_ANALOG_RIGHT, VB_PAD_RIGHT_LEFT, VB_PAD_RIGHT_RIGHT, VB_PAD_RIGHT_UP, VB_PAD_RIGHT_DOWN },
+	};
+	for (int i = 0; i < 2; i++) {
+		int const x = input_state_cb(0, RETRO_DEVICE_ANALOG, sticks[i].index, RETRO_DEVICE_ID_ANALOG_X);
+		int const y = input_state_cb(0, RETRO_DEVICE_ANALOG, sticks[i].index, RETRO_DEVICE_ID_ANALOG_Y);
+		pad |= x < -PUSHED ? sticks[i].left : x > PUSHED ? sticks[i].right : 0;
+		pad |= y < -PUSHED ? sticks[i].up : y > PUSHED ? sticks[i].down : 0;
+	}
 	for (int i = 0; i < 4 && !opposites; i++) {
 		static const uint16_t ways[4] = { VB_PAD_LEFT_LEFT | VB_PAD_LEFT_RIGHT, VB_PAD_LEFT_UP | VB_PAD_LEFT_DOWN,
 			VB_PAD_RIGHT_LEFT | VB_PAD_RIGHT_RIGHT, VB_PAD_RIGHT_UP | VB_PAD_RIGHT_DOWN };

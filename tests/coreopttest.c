@@ -11,6 +11,7 @@ static const char* chosen[5][2] = { { "arq_vb_view" }, { "arq_vb_glasses" }, { "
 static bool changed;
 static unsigned geometries;
 static int held = -1, stickX, stickY;
+static unsigned stick = RETRO_DEVICE_INDEX_ANALOG_RIGHT;
 static bool r2;
 static int wrong;
 
@@ -45,7 +46,7 @@ static bool environment(unsigned command, void* data) {
 }
 
 static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id) {
-	if (device == RETRO_DEVICE_ANALOG && index == RETRO_DEVICE_INDEX_ANALOG_RIGHT) {
+	if (device == RETRO_DEVICE_ANALOG && index == stick) {
 		return (int16_t) (id == RETRO_DEVICE_ID_ANALOG_X ? stickX : stickY);
 	}
 	return port == 0 && device == RETRO_DEVICE_JOYPAD && ((int) id == held || (r2 && id == RETRO_DEVICE_ID_JOYPAD_R2));
@@ -80,6 +81,13 @@ static void pads(const char* layout, const uint16_t wanted[16]) {
 		stickY = ways[i].y;
 		check(readPad() == ways[i].pad, "the right stick", readPad(), ways[i].pad);
 		all |= readPad();
+		// The left stick is the left D-pad in the same way
+		stick = RETRO_DEVICE_INDEX_ANALOG_LEFT;
+		uint16_t const p = ways[i].pad;
+		uint16_t const left = (uint16_t) ((p & VB_PAD_RIGHT_LEFT ? VB_PAD_LEFT_LEFT : 0) | (p & VB_PAD_RIGHT_RIGHT ? VB_PAD_LEFT_RIGHT : 0) |
+			(p & VB_PAD_RIGHT_UP ? VB_PAD_LEFT_UP : 0) | (p & VB_PAD_RIGHT_DOWN ? VB_PAD_LEFT_DOWN : 0));
+		check(readPad() == left, "the left stick", readPad(), left);
+		stick = RETRO_DEVICE_INDEX_ANALOG_RIGHT;
 	}
 	stickX = stickY = 0;
 	check(all == 0xFFFC, "all the buttons", all, 0xFFFC);

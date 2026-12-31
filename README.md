@@ -20,7 +20,9 @@ RetroArch and others, and a standalone app for Linux and Android. It needs no BI
 - Colours, or your own from `system/arqVB/colours.txt`; eye spacing and frame blending.
 - OpenGL and Vulkan can draw at up to 8 times the console's resolution, which makes scaled and rotated backgrounds
   sharper, and can make the 3D weaker. Software draws the console's own picture.
-- The second D-pad is the right stick, and the four face buttons while R2 is held. An option makes them it all the time.
+- The left stick works as the left D-pad and the right stick as the right one. While R2 is held, the four face buttons are the
+  right D-pad too, and an option makes them it all the time. In the app, every direction can be given a button or a key of its
+  own; R2 with the face buttons uses whatever A, B, X and Y are set to.
 - Link Mode: two consoles on the link cable, on one device or over netplay. The second one's battery save is
   `<game>.2.srm`.
 - RetroAchievements, in RetroArch and in the app.
